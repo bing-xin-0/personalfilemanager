@@ -20,32 +20,25 @@ object NovelParser {
     private val markerPattern = Regex("""\[\[img:[^\]\s]+\]\]""")
 
     fun parse(text: String): List<NovelChapter> {
-        val chapters = mutableListOf<NovelChapter>()
+        val chapters = mutableListOf<ChapterBuilder>()
         var paragraph = StringBuilder()
+
+        fun currentChapter() = chapters.lastOrNull()
 
         fun flushParagraph() {
             val value = paragraph.toString().trim()
-            if (value.isNotBlank()) chapters.lastOrNull()?.let { current ->
-                chapters[chapters.lastIndex] = current.copy(
-                    blocks = current.blocks + NovelBlock.Text(value),
-                )
-            }
+            if (value.isNotBlank()) currentChapter()?.blocks?.add(NovelBlock.Text(value))
             paragraph.setLength(0)
         }
 
         fun appendImage(id: String) {
             flushParagraph()
-            if (chapters.isNotEmpty()) {
-                val current = chapters.last()
-                chapters[chapters.lastIndex] = current.copy(
-                    blocks = current.blocks + NovelBlock.Image(id),
-                )
-            }
+            currentChapter()?.blocks?.add(NovelBlock.Image(id))
         }
 
         fun startChapter(title: String) {
             flushParagraph()
-            chapters.add(NovelChapter(title, emptyList()))
+            chapters.add(ChapterBuilder(title))
         }
 
         startChapter("正文")
@@ -63,8 +56,13 @@ object NovelParser {
             }
         }
         flushParagraph()
-        return chapters.filter { it.blocks.isNotEmpty() }
+        return chapters.map { NovelChapter(it.title, it.blocks.toList()) }
+            .filter { it.blocks.isNotEmpty() }
             .ifEmpty { listOf(NovelChapter("正文", listOf(NovelBlock.Text("（还没有正文，去写点什么吧。）")))) }
+    }
+
+    private class ChapterBuilder(val title: String) {
+        val blocks = mutableListOf<NovelBlock>()
     }
 
     fun wordCount(text: String): Int =

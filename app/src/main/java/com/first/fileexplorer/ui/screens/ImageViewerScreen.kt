@@ -6,7 +6,12 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,29 +35,45 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.first.fileexplorer.data.LibraryRepository
 import com.first.fileexplorer.ui.AppActions
 import com.first.fileexplorer.ui.Screen
 import com.first.fileexplorer.ui.components.ConfirmDialog
+import com.first.fileexplorer.ui.components.LightSystemBarIcons
 import com.first.fileexplorer.ui.components.NameDialog
 import com.first.fileexplorer.util.formatSize
 import com.first.fileexplorer.util.rememberLocalImage
+import kotlin.math.abs
 
 @Composable
-fun ImageViewerScreen(actions: AppActions, ids: List<String>, startIndex: Int) {
+fun ImageViewerScreen(
+    actions: AppActions,
+    ids: List<String>,
+    startIndex: Int,
+    /** 以覆盖层方式打开时的关闭回调，默认走页面返回。 */
+    onClose: () -> Unit = actions.back,
+) {
     val context = LocalContext.current
     val items = LibraryRepository.itemsByIds(ids)
     var index by remember { mutableIntStateOf(startIndex.coerceIn(0, (items.lastIndex).coerceAtLeast(0))) }
@@ -63,21 +84,33 @@ fun ImageViewerScreen(actions: AppActions, ids: List<String>, startIndex: Int) {
 
     if (items.isEmpty()) {
         AlertDialog(
-            onDismissRequest = actions.back,
+            onDismissRequest = onClose,
             title = { Text("图片不存在") },
-            confirmButton = { TextButton(onClick = actions.back) { Text("返回") } },
+            confirmButton = { TextButton(onClick = onClose) { Text("返回") } },
         )
         return
     }
 
+    LightSystemBarIcons()
+
     val current = items[index.coerceIn(items.indices)]
-    val image = rememberLocalImage(current.path, 1800)
+    val image = rememberLocalImage(current.path, 2048)
     val safeIndex = index.coerceIn(items.indices)
 
-    fun move(delta: Int) {
+    // 缩放与平移：双指缩放、双击放大 / 还原，放大后单指拖动查看局部。
+    var scale by remember { mutableFloatStateOf(1f) }
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    LaunchedEffect(safeIndex) {
+        scale = 1f
+        offset = Offset.Zero
+    }
+
+    val move: (Int) -> Unit = { delta ->
         val next = safeIndex + delta
         if (next in items.indices) index = next
     }
+    // pointerInput(Unit) 的闭包只在首次组合时创建，用 rememberUpdatedState 读取最新的索引。
+    val currentMove = rememberUpdatedState(move)
 
     Scaffold(
         containerColor = Color.Black,
@@ -95,14 +128,14 @@ fun ImageViewerScreen(actions: AppActions, ids: List<String>, startIndex: Int) {
                         Text(
                             "${safeIndex + 1}/${items.size} · ${
                                 if (current.isReference) "引用原图" else formatSize(current.size)
-                            }",
+                            }" + if (scale > 1.01f) " · ${(scale * 100).toInt()}%" else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.7f),
                         )
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = actions.back) {
+                    IconButton(onClick = onClose) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -175,17 +208,75 @@ fun ImageViewerScreen(actions: AppActions, ids: List<String>, startIndex: Int) {
                 .fillMaxSize()
                 .padding(padding)
                 .background(Color.Black)
+                .clipToBounds()
                 .pointerInput(Unit) {
-                    var total = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { total = 0f },
-                        onDragEnd = {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var totalPan = Offset.Zero
+                        var zoomed = false
+                        var pastSlop = false
+                        do {
+                            val event = awaitPointerEvent()
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            if (!pastSlop) {
+                                val zoomMotion = abs(1f - zoomChange) * size.height
+                                pastSlop = zoomMotion > viewConfiguration.touchSlop ||
+                                    panChange.getDistance() > viewConfiguration.touchSlop
+                            }
+                            if (pastSlop) {
+                                if (zoomChange != 1f) {
+                                    val newScale = (scale * zoomChange).coerceIn(1f, 5f)
+                                    val centroid = event.calculateCentroid(useCurrent = false)
+                                    if (newScale != scale && centroid != Offset.Unspecified) {
+                                        val center = Offset(size.width / 2f, size.height / 2f)
+                                        val focus = centroid - center
+                                        // 让双指中心下的画面位置保持不动。
+                                        offset = (offset - focus) * (newScale / scale) + focus
+                                        scale = newScale
+                                    }
+                                    zoomed = true
+                                }
+                                if (zoomed || scale > 1f) {
+                                    offset = clampPan(offset + panChange, scale, size)
+                                } else {
+                                    totalPan += panChange
+                                }
+                                event.changes.forEach { change ->
+                                    if (change.positionChanged()) change.consume()
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+
+                        // 未缩放时横向滑动才切换图片，放大后拖动只用于查看局部。
+                        if (!zoomed && scale <= 1.01f) {
                             when {
-                                total < -80 -> move(1)
-                                total > 80 -> move(-1)
+                                totalPan.x < -80 -> currentMove.value(1)
+                                totalPan.x > 80 -> currentMove.value(-1)
+                            }
+                        }
+                        if (scale <= 1.01f) {
+                            scale = 1f
+                            offset = Offset.Zero
+                        } else {
+                            offset = clampPan(offset, scale, size)
+                        }
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(
+                        onDoubleTap = { position ->
+                            if (scale > 1.01f) {
+                                scale = 1f
+                                offset = Offset.Zero
+                            } else {
+                                val target = 3f
+                                val center = Offset(size.width / 2f, size.height / 2f)
+                                offset = clampPan((position - center) * (1f - target), target, size)
+                                scale = target
                             }
                         },
-                    ) { _, dragAmount -> total += dragAmount }
+                    )
                 },
             contentAlignment = Alignment.Center,
         ) {
@@ -193,7 +284,14 @@ fun ImageViewerScreen(actions: AppActions, ids: List<String>, startIndex: Int) {
                 Image(
                     bitmap = image.bitmap,
                     contentDescription = current.name,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
+                        },
                     contentScale = ContentScale.Fit,
                 )
             } else {
@@ -225,7 +323,9 @@ fun ImageViewerScreen(actions: AppActions, ids: List<String>, startIndex: Int) {
                 "确定删除《${current.name}》吗？它也会从图片集和漫画中移除。",
             onConfirm = {
                 LibraryRepository.deleteItem(current.id)
-                if (items.size == 1) actions.back() else index = (index - 1).coerceAtLeast(0)
+                // items 是删除前的快照：删除中间项后保留当前位置，自然显示下一张。
+                if (items.size == 1) onClose()
+                else index = safeIndex.coerceAtMost(items.size - 2).coerceAtLeast(0)
             },
             onDismiss = { confirmDelete = false },
         )
@@ -269,4 +369,14 @@ fun ImageViewerScreen(actions: AppActions, ids: List<String>, startIndex: Int) {
             onDismiss = { creatingAlbum = false },
         )
     }
+}
+
+/** 放大后限制平移范围，避免把画面拖出可视区域。 */
+private fun clampPan(offset: Offset, scale: Float, size: IntSize): Offset {
+    val maxX = ((scale - 1f) * size.width / 2f).coerceAtLeast(0f)
+    val maxY = ((scale - 1f) * size.height / 2f).coerceAtLeast(0f)
+    return Offset(
+        offset.x.coerceIn(-maxX, maxX),
+        offset.y.coerceIn(-maxY, maxY),
+    )
 }

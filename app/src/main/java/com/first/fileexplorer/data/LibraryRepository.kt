@@ -14,6 +14,12 @@ import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.UUID
 
 enum class ResourceType { IMAGE, TEXT }
@@ -71,6 +77,14 @@ object LibraryRepository {
         private set
     var comics by mutableStateOf<List<Comic>>(emptyList())
         private set
+
+    /** 读写失败时暴露给 UI 提示，避免静默丢数据。 */
+    var storageError by mutableStateOf<String?>(null)
+        private set
+
+    fun clearStorageError() {
+        storageError = null
+    }
 
     private val appContext: Context
         get() = context ?: error("LibraryRepository 尚未初始化")
@@ -208,17 +222,48 @@ object LibraryRepository {
 
     fun importText(uri: Uri): ResourceItem? {
         val ctx = appContext
-        val content = runCatching {
-            ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+        val bytes = runCatching {
+            ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
         }.getOrNull() ?: return null
+        val content = decodeText(bytes)
         val name = displayName(uri)?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
             ?: "导入的文本"
         return createText(name, content)
     }
 
+    /** 先识别 BOM，再用严格 UTF-8 解码；失败则回退 GBK，兼容常见中文文本。 */
+    private fun decodeText(bytes: ByteArray): String {
+        if (bytes.size >= 3 &&
+            bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()
+        ) {
+            return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        }
+        val strictUtf8 = runCatching {
+            Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString()
+        }.getOrNull()
+        if (strictUtf8 != null) return strictUtf8
+        return runCatching {
+            Charset.forName("GBK").newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString()
+        }.getOrDefault(String(bytes, Charsets.UTF_8))
+    }
+
     fun createText(title: String, content: String): ResourceItem {
         val file = File(mediaDir, "${UUID.randomUUID()}.txt")
-        runCatching { file.writeText(content, Charsets.UTF_8) }
+        val written = runCatching { file.writeText(content, Charsets.UTF_8) }.isSuccess
         val item = ResourceItem(
             type = ResourceType.TEXT,
             name = title.ifBlank { "未命名文本" },
@@ -229,27 +274,32 @@ object LibraryRepository {
         )
         items = listOf(item) + items
         persist()
+        if (!written) storageError = "文本写入失败，请检查存储空间"
         return item
     }
 
     fun updateText(id: String, title: String, content: String) {
+        var writeFailed = false
         items = items.map { item ->
             if (item.id == id && item.type == ResourceType.TEXT) {
-                runCatching {
+                val path = runCatching {
                     val file = if (item.path.isNotBlank()) File(item.path) else File(mediaDir, "${item.id}.txt")
                     file.writeText(content, Charsets.UTF_8)
                     file.path
-                }.getOrDefault(item.path).let { path ->
-                    item.copy(
-                        name = title.ifBlank { "未命名文本" },
-                        text = content,
-                        path = path,
-                        size = content.toByteArray(Charsets.UTF_8).size.toLong(),
-                    )
+                }.getOrElse { _ ->
+                    writeFailed = true
+                    item.path
                 }
+                item.copy(
+                    name = title.ifBlank { "未命名文本" },
+                    text = content,
+                    path = path,
+                    size = content.toByteArray(Charsets.UTF_8).size.toLong(),
+                )
             } else item
         }
         persist()
+        if (writeFailed) storageError = "文本写入失败，请检查存储空间"
     }
 
     fun updateTextImages(id: String, imageIds: List<String>) {
@@ -422,18 +472,38 @@ object LibraryRepository {
         return item.copy(path = destination.path, isReference = false, size = destination.length())
     }
 
+    private fun readTextFile(path: String): String? = runCatching {
+        if (path.isNotBlank() && File(path).exists()) File(path).readText(Charsets.UTF_8) else null
+    }.getOrNull()
+
+    private fun writeTextFile(path: String, content: String): Boolean = runCatching {
+        if (path.isBlank()) return@runCatching false
+        File(path).parentFile?.mkdirs()
+        File(path).writeText(content, Charsets.UTF_8)
+        true
+    }.getOrDefault(false)
+
     private fun load() {
         if (!indexFile.exists()) return
         runCatching {
             val root = JSONObject(indexFile.readText(Charsets.UTF_8))
             items = root.optJSONArray("items").orEmpty().map { json ->
+                val type = if (json.optString("type") == "TEXT") ResourceType.TEXT else ResourceType.IMAGE
+                val path = json.optString("path", "")
+                // 新索引不再存正文：优先从独立 txt 恢复；旧索引仍从 text 字段迁移并补写文件。
+                val legacyText = json.optString("text", "")
+                val text = if (type == ResourceType.TEXT) {
+                    readTextFile(path) ?: legacyText.also { restored ->
+                        if (restored.isNotBlank()) writeTextFile(path, restored)
+                    }
+                } else ""
                 ResourceItem(
                     id = json.optString("id", UUID.randomUUID().toString()),
-                    type = if (json.optString("type") == "TEXT") ResourceType.TEXT else ResourceType.IMAGE,
+                    type = type,
                     name = json.optString("name", "未命名"),
-                    path = json.optString("path", ""),
+                    path = path,
                     mime = json.optString("mime", ""),
-                    text = json.optString("text", ""),
+                    text = text,
                     createdAt = json.optLong("createdAt", System.currentTimeMillis()),
                     size = json.optLong("size", 0L),
                     width = json.optInt("width", 0),
@@ -477,6 +547,8 @@ object LibraryRepository {
                 } else item
             }
             if (migrated) persist()
+        }.onFailure {
+            storageError = "资源索引读取失败，数据可能损坏"
         }
     }
 
@@ -491,7 +563,6 @@ object LibraryRepository {
                     put("name", item.name)
                     put("path", item.path)
                     put("mime", item.mime)
-                    put("text", item.text)
                     put("createdAt", item.createdAt)
                     put("size", item.size)
                     put("width", item.width)
@@ -531,7 +602,29 @@ object LibraryRepository {
             )
         }
         root.put("comics", comicArray)
-        runCatching { indexFile.writeText(root.toString(), Charsets.UTF_8) }
+
+        // 先写临时文件再原子替换，避免进程被杀或写入中断时留下半截索引。
+        val temp = File(appContext.filesDir, "library.json.tmp")
+        val written = runCatching {
+            temp.writeText(root.toString(), Charsets.UTF_8)
+            try {
+                Files.move(
+                    temp.toPath(),
+                    indexFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (unsupported: AtomicMoveNotSupportedException) {
+                Files.move(temp.toPath(), indexFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            true
+        }.getOrDefault(false)
+        if (written) {
+            storageError = null
+        } else {
+            runCatching { temp.delete() }
+            storageError = "资源索引保存失败，请检查存储空间"
+        }
     }
 
     private fun JSONArray?.orEmpty(): List<JSONObject> =

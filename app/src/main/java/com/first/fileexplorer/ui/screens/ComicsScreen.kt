@@ -2,10 +2,12 @@
 
 package com.first.fileexplorer.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -56,6 +58,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.first.fileexplorer.data.Comic
@@ -67,6 +70,7 @@ import com.first.fileexplorer.ui.AppActions
 import com.first.fileexplorer.ui.Screen
 import com.first.fileexplorer.ui.components.ConfirmDialog
 import com.first.fileexplorer.ui.components.ImagePickerDialog
+import com.first.fileexplorer.ui.components.LightSystemBarIcons
 import com.first.fileexplorer.ui.components.LocalImage
 import com.first.fileexplorer.ui.components.NameDialog
 import com.first.fileexplorer.ui.components.TabScaffold
@@ -435,126 +439,148 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
         return
     }
     val panels = LibraryRepository.itemsByIds(comic.panelIds)
+    val panelIds = panels.map { it.id }
     val vertical = comic.direction == ReadingDirection.VERTICAL
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val currentIndex = listState.firstVisibleItemIndex.coerceIn(0, panels.lastIndex.coerceAtLeast(0))
     val filter = comicColorFilter(comic.effect)
+    LightSystemBarIcons()
+    // 查看器以覆盖层方式打开，返回时仍停留在原来的分镜位置。
+    var viewingIndex by remember { mutableStateOf<Int?>(null) }
 
     fun goTo(index: Int) {
         if (panels.isEmpty()) return
-        scope.launch {
-            if (vertical) listState.animateScrollToItem(index.coerceIn(panels.indices))
-            else listState.animateScrollToItem(index.coerceIn(panels.indices))
-        }
+        scope.launch { listState.animateScrollToItem(index.coerceIn(panels.indices)) }
     }
 
-    Scaffold(
-        containerColor = Color(0xFF101013),
-        topBar = {
-            androidx.compose.material3.TopAppBar(
-                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF18181C),
-                    titleContentColor = Color.White,
-                    navigationIconContentColor = Color.White,
-                    actionIconContentColor = Color.White,
-                ),
-                title = {
-                    Column {
-                        Text(comic.name, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            if (panels.isEmpty()) "还没有分镜" else "第 ${currentIndex + 1} / ${panels.size} 格",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.7f),
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = actions.back) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = { actions.navigate(Screen.ComicDetail(comic.id)) }) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = "编辑分镜")
-                    }
-                },
-            )
-        },
-        bottomBar = {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF18181C))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                TextButton(onClick = { goTo(currentIndex - 1) }, enabled = currentIndex > 0) {
-                    Text("上一格", color = Color.White)
-                }
-                Text(
-                    "点击画面翻到下一格",
-                    color = Color.White.copy(alpha = 0.6f),
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.align(Alignment.CenterVertically),
+    fun openViewer(panel: ResourceItem) {
+        val index = panels.indexOfFirst { it.id == panel.id }
+        if (index >= 0) viewingIndex = index
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = Color(0xFF101013),
+            topBar = {
+                androidx.compose.material3.TopAppBar(
+                    colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                        containerColor = Color(0xFF18181C),
+                        titleContentColor = Color.White,
+                        navigationIconContentColor = Color.White,
+                        actionIconContentColor = Color.White,
+                    ),
+                    title = {
+                        Column {
+                            Text(comic.name, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                if (panels.isEmpty()) "还没有分镜" else "第 ${currentIndex + 1} / ${panels.size} 格",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.7f),
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = actions.back) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                    actions = {
+                        IconButton(onClick = { actions.navigate(Screen.ComicDetail(comic.id)) }) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = "编辑分镜")
+                        }
+                    },
                 )
-                TextButton(onClick = { goTo(currentIndex + 1) }, enabled = currentIndex < panels.lastIndex) {
-                    Text("下一格", color = Color.White)
-                }
-            }
-        },
-    ) { padding ->
-        if (panels.isEmpty()) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text("◧", style = MaterialTheme.typography.headlineLarge, color = Color.White.copy(alpha = 0.5f))
-                Text("这部漫画还没有分镜", color = Color.White)
-                TextButton(onClick = { actions.navigate(Screen.ComicDetail(comic.id)) }) {
-                    Text("去添加照片", color = Color.White)
-                }
-            }
-        } else if (vertical) {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .background(Color.Black),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                listItems(panels, key = { it.id }) { panel ->
-                    ComicPanel(
-                        panel = panel,
-                        filter = filter,
-                        onClick = { goTo(panels.indexOf(panel) + 1) },
+            },
+            bottomBar = {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF18181C))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { goTo(currentIndex - 1) }, enabled = currentIndex > 0) {
+                        Text("上一格", color = Color.White)
+                    }
+                    Text(
+                        if (vertical) "点击图片可缩放查看" else "左右滑动翻页 · 点击图片可缩放",
+                        color = Color.White.copy(alpha = 0.6f),
+                        style = MaterialTheme.typography.labelSmall,
                     )
+                    TextButton(onClick = { goTo(currentIndex + 1) }, enabled = currentIndex < panels.lastIndex) {
+                        Text("下一格", color = Color.White)
+                    }
                 }
-            }
-        } else {
-            LazyRow(
-                state = listState,
-                reverseLayout = true,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .background(Color.Black),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                listItems(panels, key = { it.id }) { panel ->
-                    Box(Modifier.fillParentMaxWidth()) {
+            },
+        ) { padding ->
+            if (panels.isEmpty()) {
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text("◧", style = MaterialTheme.typography.headlineLarge, color = Color.White.copy(alpha = 0.5f))
+                    Text("这部漫画还没有分镜", color = Color.White)
+                    TextButton(onClick = { actions.navigate(Screen.ComicDetail(comic.id)) }) {
+                        Text("去添加照片", color = Color.White)
+                    }
+                }
+            } else if (vertical) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .background(Color.Black),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    listItems(panels, key = { it.id }) { panel ->
                         ComicPanel(
                             panel = panel,
                             filter = filter,
-                            onClick = { goTo(panels.indexOf(panel) + 1) },
+                            fillViewport = false,
+                            onClick = { openViewer(panel) },
                         )
                     }
                 }
+            } else {
+                LazyRow(
+                    state = listState,
+                    reverseLayout = true,
+                    flingBehavior = rememberSnapFlingBehavior(listState),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding)
+                        .background(Color.Black),
+                ) {
+                    listItems(panels, key = { it.id }) { panel ->
+                        // 每一格占满整个可视区域，小图 / 横图会被居中放大，而不是贴在上方留白。
+                        Box(Modifier.fillParentMaxSize()) {
+                            ComicPanel(
+                                panel = panel,
+                                filter = filter,
+                                fillViewport = true,
+                                onClick = { openViewer(panel) },
+                            )
+                        }
+                    }
+                }
             }
+        }
+
+        val viewing = viewingIndex
+        if (viewing != null && panelIds.isNotEmpty()) {
+            BackHandler { viewingIndex = null }
+            ImageViewerScreen(
+                actions = actions,
+                ids = panelIds,
+                startIndex = viewing,
+                onClose = { viewingIndex = null },
+            )
         }
     }
 }
@@ -563,15 +589,16 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
 private fun ComicPanel(
     panel: ResourceItem,
     filter: androidx.compose.ui.graphics.ColorFilter?,
+    fillViewport: Boolean,
     onClick: () -> Unit,
 ) {
-    val image = rememberLocalImage(panel.path, 1600)
+    val image = rememberLocalImage(panel.path, if (fillViewport) 2048 else 1600)
     Box(
         Modifier
-            .fillMaxWidth()
+            .then(if (fillViewport) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
             .background(Color(0xFF08080A))
-            .border(1.dp, Color(0xFF2A2A30))
-            .padding(6.dp)
+            .then(if (fillViewport) Modifier else Modifier.border(1.dp, Color(0xFF2A2A30)))
+            .then(if (fillViewport) Modifier else Modifier.padding(6.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -579,16 +606,20 @@ private fun ComicPanel(
             Image(
                 bitmap = image.bitmap,
                 contentDescription = panel.name,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 600.dp),
-                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = if (fillViewport) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 600.dp)
+                },
+                contentScale = ContentScale.Fit,
                 colorFilter = filter,
             )
         } else {
             Box(
                 Modifier
-                    .fillMaxWidth()
+                    .then(if (fillViewport) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
                     .heightIn(min = 220.dp),
                 contentAlignment = Alignment.Center,
             ) {

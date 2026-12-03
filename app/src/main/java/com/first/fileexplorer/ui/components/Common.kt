@@ -2,6 +2,7 @@
 
 package com.first.fileexplorer.ui.components
 
+import android.app.Activity
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateSetOf
@@ -50,8 +52,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale as LayoutContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import com.first.fileexplorer.data.ResourceItem
 import com.first.fileexplorer.ui.AppActions
 import com.first.fileexplorer.ui.Screen
@@ -285,4 +289,23 @@ fun TabScaffold(
             }
         },
     ) { padding -> content(padding) }
+}
+
+/** 深色全屏页面使用浅色系统栏图标，离开时还原，避免浅色主题下图标和背景糊在一起。 */
+@Composable
+fun LightSystemBarIcons() {
+    val view = LocalView.current
+    DisposableEffect(Unit) {
+        val controller = (view.context as? Activity)?.let { activity ->
+            WindowCompat.getInsetsController(activity.window, view)
+        }
+        val previousStatus = controller?.isAppearanceLightStatusBars
+        val previousNavigation = controller?.isAppearanceLightNavigationBars
+        controller?.isAppearanceLightStatusBars = false
+        controller?.isAppearanceLightNavigationBars = false
+        onDispose {
+            if (previousStatus != null) controller?.isAppearanceLightStatusBars = previousStatus
+            if (previousNavigation != null) controller?.isAppearanceLightNavigationBars = previousNavigation
+        }
+    }
 }

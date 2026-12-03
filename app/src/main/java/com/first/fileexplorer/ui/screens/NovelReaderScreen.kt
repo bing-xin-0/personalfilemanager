@@ -1,5 +1,6 @@
 package com.first.fileexplorer.ui.screens
 
+import android.app.Activity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -34,6 +36,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -44,11 +47,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.first.fileexplorer.data.LibraryRepository
 import com.first.fileexplorer.ui.AppActions
 import com.first.fileexplorer.ui.Screen
@@ -79,6 +84,21 @@ fun NovelReaderScreen(actions: AppActions, itemId: String) {
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
 
+    // edge-to-edge 下正文铺满屏幕，状态栏图标明暗需跟随阅读主题，退出时还原。
+    val view = LocalView.current
+    DisposableEffect(theme) {
+        val controller = (view.context as? Activity)?.let { activity ->
+            WindowCompat.getInsetsController(activity.window, view)
+        }
+        val previousLightStatusBars = controller?.isAppearanceLightStatusBars
+        controller?.isAppearanceLightStatusBars = theme != ReaderTheme.NIGHT
+        onDispose {
+            if (previousLightStatusBars != null) {
+                controller?.isAppearanceLightStatusBars = previousLightStatusBars
+            }
+        }
+    }
+
     LaunchedEffect(chapterIndex) { scrollState.scrollTo(0) }
 
     val background = when (theme) {
@@ -98,7 +118,8 @@ fun NovelReaderScreen(actions: AppActions, itemId: String) {
     Box(
         Modifier
             .fillMaxSize()
-            .background(background),
+            .background(background)
+            .systemBarsPadding(),
     ) {
         Column(Modifier.fillMaxSize()) {
             Row(

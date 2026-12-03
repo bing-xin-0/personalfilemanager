@@ -15,11 +15,15 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.FileProvider
@@ -58,6 +62,62 @@ sealed interface Screen {
     data class ImageViewer(val ids: List<String>, val startIndex: Int = 0) : Screen
 }
 
+/** 页面栈本身不实现 Parcelable，用字符串编码保存到 Bundle，避免旋转屏幕后回到首页。 */
+private object ScreenSaver {
+    fun encode(screen: Screen): String = when (screen) {
+        Screen.Home -> "home"
+        Screen.Library -> "library"
+        Screen.Albums -> "albums"
+        Screen.Features -> "features"
+        Screen.Comics -> "comics"
+        Screen.NovelHub -> "novelhub"
+        Screen.Settings -> "settings"
+        is Screen.TextEditor -> "texteditor:${screen.itemId.orEmpty()}"
+        is Screen.NovelReader -> "novelreader:${screen.itemId}"
+        is Screen.AlbumDetail -> "albumdetail:${screen.albumId}"
+        is Screen.ComicDetail -> "comicdetail:${screen.comicId}"
+        is Screen.ComicReader -> "comicreader:${screen.comicId}"
+        is Screen.ImageViewer -> "imageviewer:${screen.startIndex}:${screen.ids.joinToString(",")}"
+    }
+
+    fun decode(value: String): Screen? {
+        val separator = value.indexOf(':')
+        val key = if (separator < 0) value else value.substring(0, separator)
+        val payload = if (separator < 0) "" else value.substring(separator + 1)
+        return when (key) {
+            "home" -> Screen.Home
+            "library" -> Screen.Library
+            "albums" -> Screen.Albums
+            "features" -> Screen.Features
+            "comics" -> Screen.Comics
+            "novelhub" -> Screen.NovelHub
+            "settings" -> Screen.Settings
+            "texteditor" -> Screen.TextEditor(payload.ifBlank { null })
+            "novelreader" -> Screen.NovelReader(payload)
+            "albumdetail" -> Screen.AlbumDetail(payload)
+            "comicdetail" -> Screen.ComicDetail(payload)
+            "comicreader" -> Screen.ComicReader(payload)
+            "imageviewer" -> {
+                val parts = payload.split(":", limit = 2)
+                val start = parts.getOrNull(0)?.toIntOrNull() ?: 0
+                val ids = parts.getOrNull(1)?.split(",")?.filter { it.isNotBlank() }.orEmpty()
+                if (ids.isEmpty()) null else Screen.ImageViewer(ids, start)
+            }
+            else -> null
+        }
+    }
+}
+
+private val BackStackSaver = listSaver<SnapshotStateList<Screen>, String>(
+    save = { stack -> stack.map(ScreenSaver::encode) },
+    restore = { saved ->
+        mutableStateListOf<Screen>().apply {
+            addAll(saved.mapNotNull(ScreenSaver::decode))
+            if (isEmpty()) add(Screen.Home)
+        }
+    },
+)
+
 data class AppActions(
     val navigate: (Screen) -> Unit,
     val switchTab: (Screen) -> Unit,
@@ -72,7 +132,7 @@ data class AppActions(
 
 @Composable
 fun AppRoot() {
-    val backStack = remember { mutableStateListOf<Screen>(Screen.Home) }
+    val backStack = rememberSaveable(saver = BackStackSaver) { mutableStateListOf<Screen>(Screen.Home) }
     val current = backStack.last()
 
     fun navigate(screen: Screen) {
@@ -98,6 +158,13 @@ fun AppRoot() {
     var importCallback by remember { mutableStateOf<((List<String>) -> Unit)?>(null) }
     val toast: (String) -> Unit = { message ->
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+
+    LaunchedEffect(LibraryRepository.storageError) {
+        LibraryRepository.storageError?.let { message ->
+            toast(message)
+            LibraryRepository.clearStorageError()
+        }
     }
 
     fun reportImport(imported: List<ResourceItem>, requestedMode: ImportMode) {
@@ -208,6 +275,8 @@ fun AppRoot() {
     ) { success ->
         if (!success) {
             toast("已取消拍摄")
+            importCallback = null
+            importTarget = null
         } else {
             val imported = cameraFile.value?.let { LibraryRepository.importCameraPhoto(it) }
             cameraUri.value = null
