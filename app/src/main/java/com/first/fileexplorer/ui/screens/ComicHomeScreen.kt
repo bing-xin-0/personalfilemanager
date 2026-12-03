@@ -32,6 +32,7 @@ fun ComicHomeScreen(actions: AppActions, comicId: String) {
         add("${panels.size} 格")
         add(if (comic.pagesPerChapter > 0) "${chapters.size} 章" else "未分章")
         add(if (comic.direction == ReadingDirection.VERTICAL) "纵向下滑" else "横向翻页")
+        if (comic.direction == ReadingDirection.VERTICAL && comic.seamless) add("无框")
         add(
             when (comic.effect) {
                 ComicEffect.ORIGINAL -> "原图"

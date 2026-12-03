@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -115,7 +116,9 @@ fun TextEditorScreen(actions: AppActions, itemId: String?) {
             Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp)
+                // edge-to-edge 下软键盘不会压缩窗口，让内容随键盘上移，正文不会被挡住。
+                .imePadding(),
         ) {
             OutlinedTextField(
                 value = title,
@@ -135,13 +138,29 @@ fun TextEditorScreen(actions: AppActions, itemId: String?) {
                     .fillMaxWidth()
                     .padding(top = 10.dp),
             )
+            // 正文占满剩余高度，插图相关操作放到下方，键盘弹出时也能看到正在写的内容。
+            OutlinedTextField(
+                value = contentField,
+                onValueChange = { contentField = it },
+                label = { Text("正文") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .padding(top = 10.dp),
+                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif),
+            )
             Text(
-                "正文：空行分段；写“第一章 ……”自动分章；把光标放到想放插图的位置再插入图片。",
+                "${NovelParser.wordCount(contentField.text)} 字 · 保存后可在小说阅读器中观看",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 10.dp),
+                modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
             )
-            Row {
+            Text(
+                "空行分段；写“第一章 ……”自动分章；把光标放到想放插图的位置再插入图片。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(Modifier.padding(top = 8.dp)) {
                 FilledTonalButton(
                     onClick = {
                         actions.importImagesFor("novel-insert") { insertImages(it) }
@@ -157,11 +176,11 @@ fun TextEditorScreen(actions: AppActions, itemId: String?) {
                     "已插入的插图（点 × 移除）",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 10.dp),
+                    modifier = Modifier.padding(top = 8.dp),
                 )
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(vertical = 8.dp),
+                    modifier = Modifier.padding(vertical = 6.dp),
                 ) {
                     items(imageIds) { imageId ->
                         val image = LibraryRepository.item(imageId)
@@ -200,26 +219,11 @@ fun TextEditorScreen(actions: AppActions, itemId: String?) {
                     }
                 }
             }
-            OutlinedTextField(
-                value = contentField,
-                onValueChange = { contentField = it },
-                label = { Text("正文") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                textStyle = MaterialTheme.typography.bodyLarge.copy(fontFamily = FontFamily.Serif),
-            )
-            Text(
-                "${NovelParser.wordCount(contentField.text)} 字 · 保存后可在小说阅读器中观看",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(vertical = 10.dp),
-            )
             FilledTonalButton(
                 onClick = { save(true) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 16.dp),
+                    .padding(top = 8.dp, bottom = 16.dp),
             ) { Text("保存并用小说样式阅读") }
         }
     }

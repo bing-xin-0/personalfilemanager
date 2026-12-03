@@ -91,6 +91,7 @@ fun AlbumsScreen(actions: AppActions) {
                     contentPadding = PaddingValues(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
                     items(albums, key = { it.id }) { album ->
                         AlbumCard(
@@ -262,6 +263,7 @@ fun AlbumDetailScreen(actions: AppActions, albumId: String) {
                     contentPadding = PaddingValues(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                 ) {
                     items(images, key = { it.id }) { image ->
                         Card(

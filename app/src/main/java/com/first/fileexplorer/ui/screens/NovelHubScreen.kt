@@ -77,7 +77,7 @@ fun NovelHubScreen(actions: AppActions) {
                 },
             )
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {

@@ -67,6 +67,8 @@ data class Comic(
     val landscape: Boolean = false,
     /** 每章页数，0 表示不分章。 */
     val pagesPerChapter: Int = 0,
+    /** 纵向阅读时的无框版：分镜上下紧贴，没有缝隙和边框。 */
+    val seamless: Boolean = false,
     /** 作品简介，作品首页展示。 */
     val intro: String = "",
     val createdAt: Long = System.currentTimeMillis(),
@@ -390,6 +392,7 @@ object LibraryRepository {
         effect: ComicEffect? = null,
         pagesPerChapter: Int? = null,
         intro: String? = null,
+        seamless: Boolean? = null,
     ) {
         comics = comics.map { comic ->
             if (comic.id != id) comic else comic.copy(
@@ -398,6 +401,7 @@ object LibraryRepository {
                 effect = effect ?: comic.effect,
                 pagesPerChapter = pagesPerChapter?.coerceIn(0, 999) ?: comic.pagesPerChapter,
                 intro = intro?.trim() ?: comic.intro,
+                seamless = seamless ?: comic.seamless,
             )
         }
         persist()
@@ -430,6 +434,14 @@ object LibraryRepository {
     fun removePanel(comicId: String, itemId: String) {
         comics = comics.map { comic ->
             if (comic.id == comicId) comic.copy(panelIds = comic.panelIds.filterNot { it == itemId }) else comic
+        }
+        persist()
+    }
+
+    /** 一键倒序：把整篇漫画的分镜顺序反转。 */
+    fun reversePanels(comicId: String) {
+        comics = comics.map { comic ->
+            if (comic.id == comicId) comic.copy(panelIds = comic.panelIds.reversed()) else comic
         }
         persist()
     }
@@ -559,6 +571,7 @@ object LibraryRepository {
                     // 旧版本按分镜记录旋转，升级后只要有一格是 90°/270° 就视为整篇横屏。
                     landscape = json.optBoolean("landscape", false) || hasOddPanelRotation(json),
                     pagesPerChapter = json.optInt("pagesPerChapter", 0).coerceIn(0, 999),
+                    seamless = json.optBoolean("seamless", false),
                     intro = json.optString("intro", ""),
                     createdAt = json.optLong("createdAt", System.currentTimeMillis()),
                 )
@@ -627,6 +640,7 @@ object LibraryRepository {
                     put("effect", comic.effect.name)
                     put("landscape", comic.landscape)
                     put("pagesPerChapter", comic.pagesPerChapter)
+                    put("seamless", comic.seamless)
                     if (comic.intro.isNotBlank()) put("intro", comic.intro)
                     put("createdAt", comic.createdAt)
                 },

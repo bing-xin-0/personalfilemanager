@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
@@ -38,6 +39,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Rotate90DegreesCcw
 import androidx.compose.material.icons.filled.Rotate90DegreesCw
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -49,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -293,160 +296,208 @@ fun ComicDetailScreen(actions: AppActions, comicId: String) {
             )
         },
     ) { padding ->
-        Column(
-            Modifier
+        // 整个编辑页放进一个可滚动列表：内容再多也能滚到最底部的删除入口。
+        LazyColumn(
+            modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp),
+                .imePadding(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
         ) {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("漫画名称") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = intro,
-                onValueChange = { intro = it },
-                label = { Text("简介") },
-                placeholder = { Text("会显示在作品首页，可以留空") },
-                minLines = 3,
-                maxLines = 6,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
-            )
-            Text("阅读方向", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = comic.direction == ReadingDirection.VERTICAL,
-                    onClick = { LibraryRepository.updateComic(comic.id, direction = ReadingDirection.VERTICAL) },
-                    label = { Text("纵向下滑") },
-                )
-                FilterChip(
-                    selected = comic.direction == ReadingDirection.HORIZONTAL,
-                    onClick = { LibraryRepository.updateComic(comic.id, direction = ReadingDirection.HORIZONTAL) },
-                    label = { Text("横向翻页") },
-                )
-            }
-            Text("画面效果", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ComicEffect.entries.forEach { effect ->
-                    FilterChip(
-                        selected = comic.effect == effect,
-                        onClick = { LibraryRepository.updateComic(comic.id, effect = effect) },
-                        label = {
-                            Text(
-                                when (effect) {
-                                    ComicEffect.ORIGINAL -> "原图"
-                                    ComicEffect.MONOCHROME -> "黑白"
-                                    ComicEffect.INK -> "高对比"
+            item("meta") {
+                Column {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("漫画名称") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = intro,
+                        onValueChange = { intro = it },
+                        label = { Text("简介") },
+                        placeholder = { Text("会显示在作品首页，可以留空") },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 12.dp),
+                    )
+                    Text("阅读方向", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = comic.direction == ReadingDirection.VERTICAL,
+                            onClick = { LibraryRepository.updateComic(comic.id, direction = ReadingDirection.VERTICAL) },
+                            label = { Text("纵向下滑") },
+                        )
+                        FilterChip(
+                            selected = comic.direction == ReadingDirection.HORIZONTAL,
+                            onClick = { LibraryRepository.updateComic(comic.id, direction = ReadingDirection.HORIZONTAL) },
+                            label = { Text("横向翻页") },
+                        )
+                    }
+                    // 无框版只对纵向阅读有意义：上下分镜紧贴，去掉缝隙和边框。
+                    if (comic.direction == ReadingDirection.VERTICAL) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("无框版", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "上下图片紧贴，没有缝隙和边框",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = comic.seamless,
+                                onCheckedChange = { LibraryRepository.updateComic(comic.id, seamless = it) },
+                            )
+                        }
+                    }
+                    Text("画面效果", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        ComicEffect.entries.forEach { effect ->
+                            FilterChip(
+                                selected = comic.effect == effect,
+                                onClick = { LibraryRepository.updateComic(comic.id, effect = effect) },
+                                label = {
+                                    Text(
+                                        when (effect) {
+                                            ComicEffect.ORIGINAL -> "原图"
+                                            ComicEffect.MONOCHROME -> "黑白"
+                                            ComicEffect.INK -> "高对比"
+                                        },
+                                    )
                                 },
                             )
-                        },
-                    )
-                }
-            }
-            Text("分章", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 16.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (comic.pagesPerChapter > 0) {
-                        "每章 ${comic.pagesPerChapter} 页 · 共 ${buildChapters(panels.size, comic.pagesPerChapter).size} 章"
-                    } else {
-                        "未分章，整篇作为一章"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { editingPages = true }) { Text("设置每章页数") }
-            }
-            Text(
-                "分镜顺序（共 ${panels.size} 格）",
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(top = 16.dp, bottom = 8.dp),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { picking = true },
-                    modifier = Modifier.weight(1f),
-                ) { Text("从资源库选择") }
-                FilledTonalButton(
-                    onClick = {
-                        actions.importImagesFor("comic") { ids ->
-                            if (ids.isEmpty()) return@importImagesFor
-                            LibraryRepository.addPanels(comic.id, ids)
-                            actions.toast("已导入 ${ids.size} 格分镜")
                         }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Icon(Icons.Default.Add, contentDescription = null)
-                    Text("  直接导入图片")
+                    }
+                    Text("分章", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 16.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            if (comic.pagesPerChapter > 0) {
+                                "每章 ${comic.pagesPerChapter} 页 · 共 ${buildChapters(panels.size, comic.pagesPerChapter).size} 章"
+                            } else {
+                                "未分章，整篇作为一章"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { editingPages = true }) { Text("设置每章页数") }
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 16.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "分镜顺序（共 ${panels.size} 格）",
+                            style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = {
+                                LibraryRepository.reversePanels(comic.id)
+                                actions.toast("已倒序排列，再次点击可恢复")
+                            },
+                            enabled = panels.size > 1,
+                        ) {
+                            Icon(
+                                Icons.Default.SwapVert,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text("  一键倒序")
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(bottom = 8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = { picking = true },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("从资源库选择") }
+                        FilledTonalButton(
+                            onClick = {
+                                actions.importImagesFor("comic") { ids ->
+                                    if (ids.isEmpty()) return@importImagesFor
+                                    LibraryRepository.addPanels(comic.id, ids)
+                                    actions.toast("已导入 ${ids.size} 格分镜")
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null)
+                            Text("  直接导入图片")
+                        }
+                    }
                 }
             }
             if (panels.isEmpty()) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
+                item("empty") {
                     Text(
                         "还没有分镜，添加照片后就可以开始阅读了。",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
                     )
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 8.dp),
-                ) {
-                    listItems(panels, key = { it.id }) { panel ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                LocalImage(
-                                    panel.path,
-                                    Modifier
-                                        .size(72.dp)
-                                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                                )
-                                Text(
-                                    "${comic.panelIds.indexOf(panel.id) + 1}. ${panel.name}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(horizontal = 8.dp),
-                                    maxLines = 2,
-                                )
-                                IconButton(
-                                    onClick = { LibraryRepository.movePanel(comic.id, panel.id, -1) },
-                                    enabled = comic.panelIds.first() != panel.id,
-                                ) { Icon(Icons.Default.KeyboardArrowUp, contentDescription = "上移") }
-                                IconButton(
-                                    onClick = { LibraryRepository.movePanel(comic.id, panel.id, 1) },
-                                    enabled = comic.panelIds.last() != panel.id,
-                                ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "下移") }
-                                IconButton(onClick = { LibraryRepository.removePanel(comic.id, panel.id) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "移除")
-                                }
+                listItems(panels, key = { it.id }) { panel ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                    ) {
+                        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            LocalImage(
+                                panel.path,
+                                Modifier
+                                    .size(72.dp)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            )
+                            Text(
+                                "${comic.panelIds.indexOf(panel.id) + 1}. ${panel.name}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = 8.dp),
+                                maxLines = 2,
+                            )
+                            IconButton(
+                                onClick = { LibraryRepository.movePanel(comic.id, panel.id, -1) },
+                                enabled = comic.panelIds.first() != panel.id,
+                            ) { Icon(Icons.Default.KeyboardArrowUp, contentDescription = "上移") }
+                            IconButton(
+                                onClick = { LibraryRepository.movePanel(comic.id, panel.id, 1) },
+                                enabled = comic.panelIds.last() != panel.id,
+                            ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "下移") }
+                            IconButton(onClick = { LibraryRepository.removePanel(comic.id, panel.id) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "移除")
                             }
                         }
                     }
                 }
             }
-            TextButton(
-                onClick = { deleting = true },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 8.dp),
-            ) { Text("删除这部漫画", color = MaterialTheme.colorScheme.error) }
+            item("delete") {
+                TextButton(
+                    onClick = { deleting = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                ) { Text("删除这部漫画", color = MaterialTheme.colorScheme.error) }
+            }
         }
     }
 
@@ -554,7 +605,8 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
                                     "还没有分镜"
                                 } else {
                                     "第 ${currentIndex + 1} / ${panels.size} 格" +
-                                        if (comic.landscape) " · 横屏" else " · 竖屏"
+                                        (if (comic.landscape) " · 横屏" else " · 竖屏") +
+                                        (if (comic.seamless && vertical) " · 无框" else "")
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.7f),
@@ -652,7 +704,8 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
                         .fillMaxSize()
                         .padding(padding)
                         .background(Color.Black),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    // 无框版上下紧贴，普通模式保留 4dp 呼吸感。
+                    verticalArrangement = if (comic.seamless) Arrangement.Top else Arrangement.spacedBy(4.dp),
                 ) {
                     listItems(panels, key = { it.id }) { panel ->
                         ComicPanel(
@@ -660,6 +713,7 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
                             filter = filter,
                             rotation = rotation,
                             fillViewport = false,
+                            seamless = comic.seamless,
                             onClick = { openViewer(panel) },
                         )
                     }
@@ -845,10 +899,13 @@ private fun ComicPanel(
     filter: androidx.compose.ui.graphics.ColorFilter?,
     rotation: Int,
     fillViewport: Boolean,
+    seamless: Boolean = false,
     onClick: () -> Unit,
 ) {
     val image = rememberLocalImage(panel.path, if (fillViewport) 2048 else 1600)
     val bitmap = image.bitmap
+    // 无框版：去掉边框和内边距，让相邻分镜的画面直接相接。
+    val framed = !fillViewport && !seamless
     Box(
         Modifier
             .then(
@@ -867,8 +924,8 @@ private fun ComicPanel(
                 },
             )
             .background(Color(0xFF08080A))
-            .then(if (fillViewport) Modifier else Modifier.border(1.dp, Color(0xFF2A2A30)))
-            .then(if (fillViewport) Modifier else Modifier.padding(6.dp))
+            .then(if (framed) Modifier.border(1.dp, Color(0xFF2A2A30)) else Modifier)
+            .then(if (framed) Modifier.padding(6.dp) else Modifier)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
