@@ -1,0 +1,545 @@
+package com.first.fileexplorer.data
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+enum class ResourceType { IMAGE, TEXT }
+
+enum class ReadingDirection { VERTICAL, HORIZONTAL }
+
+enum class ComicEffect { ORIGINAL, MONOCHROME, INK }
+
+enum class ImportMode { COPY, REFERENCE }
+
+data class ResourceItem(
+    val id: String = UUID.randomUUID().toString(),
+    val type: ResourceType,
+    val name: String,
+    val path: String = "",
+    val mime: String = "",
+    val text: String = "",
+    val createdAt: Long = System.currentTimeMillis(),
+    val size: Long = 0L,
+    val width: Int = 0,
+    val height: Int = 0,
+    val favorite: Boolean = false,
+    /** true 表示 path 保存的是相册文件的 content URI，不占用应用私有存储空间。 */
+    val isReference: Boolean = false,
+    /** 文本作品可选的插图资源 ID。 */
+    val imageIds: List<String> = emptyList(),
+)
+
+data class ImageSet(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val itemIds: List<String> = emptyList(),
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+data class Comic(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val panelIds: List<String> = emptyList(),
+    val direction: ReadingDirection = ReadingDirection.VERTICAL,
+    val effect: ComicEffect = ComicEffect.ORIGINAL,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+/**
+ * 应用内资源库：图片、文本、图片集和漫画分镜统一保存在应用私有目录中，
+ * 索引以 JSON 形式落盘，避免依赖外部数据库。
+ */
+object LibraryRepository {
+    private var context: Context? = null
+
+    var items by mutableStateOf<List<ResourceItem>>(emptyList())
+        private set
+    var albums by mutableStateOf<List<ImageSet>>(emptyList())
+        private set
+    var comics by mutableStateOf<List<Comic>>(emptyList())
+        private set
+
+    private val appContext: Context
+        get() = context ?: error("LibraryRepository 尚未初始化")
+
+    private val indexFile: File
+        get() = File(appContext.filesDir, "library.json")
+
+    private val mediaDir: File
+        get() = File(appContext.filesDir, "media").apply { if (!exists()) mkdirs() }
+
+    fun init(context: Context) {
+        this.context = context.applicationContext
+        load()
+    }
+
+    fun imageItems(): List<ResourceItem> = items.filter { it.type == ResourceType.IMAGE }
+
+    fun textItems(): List<ResourceItem> = items.filter { it.type == ResourceType.TEXT }
+
+    fun item(id: String): ResourceItem? = items.firstOrNull { it.id == id }
+
+    fun itemsByIds(ids: List<String>): List<ResourceItem> =
+        ids.mapNotNull { item(it) }
+
+    fun album(id: String): ImageSet? = albums.firstOrNull { it.id == id }
+
+    fun comic(id: String): Comic? = comics.firstOrNull { it.id == id }
+
+    fun importImages(
+        uris: List<Uri>,
+        mode: ImportMode = ImportMode.COPY,
+    ): List<ResourceItem> {
+        val imported = uris.mapNotNull { uri -> importImage(uri, mode) }
+        if (imported.isNotEmpty()) {
+            items = imported + items
+            persist()
+        }
+        return imported
+    }
+
+    /**
+     * 复制模式：把图片字节流写入应用私有目录；
+     * 引用模式：取得持久读取权限后只保存 URI，不复制文件。
+     * 若系统不允许长期持有该 URI 的权限，会自动回退为复制模式。
+     */
+    fun importImage(uri: Uri, mode: ImportMode = ImportMode.COPY): ResourceItem? {
+        val ctx = appContext
+        val mime = runCatching { ctx.contentResolver.getType(uri) }.getOrNull() ?: "image/jpeg"
+        if (!mime.startsWith("image/")) return null
+        val displayName = displayName(uri)?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+            ?: "图片"
+
+        if (mode == ImportMode.REFERENCE) {
+            // 系统文档选择器可以取得持久 URI 权限；图库返回的 MediaStore URI
+            // 则依靠已授予的读取图片权限长期访问。
+            val persistable = runCatching {
+                ctx.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }.isSuccess
+            val mediaPermissionGranted = if (uri.authority == "media") {
+                val permissionName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    Manifest.permission.READ_MEDIA_IMAGES
+                } else {
+                    Manifest.permission.READ_EXTERNAL_STORAGE
+                }
+                ContextCompat.checkSelfPermission(ctx, permissionName) ==
+                    PackageManager.PERMISSION_GRANTED
+            } else false
+            val readable = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.use { it.read() } ?: -1
+            }.getOrDefault(-1) >= 0
+            if ((persistable || mediaPermissionGranted) && readable) {
+                return ResourceItem(
+                    type = ResourceType.IMAGE,
+                    name = displayName,
+                    path = uri.toString(),
+                    mime = mime,
+                    size = uriSize(uri),
+                    isReference = true,
+                )
+            }
+        }
+
+        val extension = when {
+            mime.contains("png") -> "png"
+            mime.contains("webp") -> "webp"
+            mime.contains("gif") -> "gif"
+            mime.contains("heic") -> "heic"
+            else -> "jpg"
+        }
+        val destination = File(mediaDir, "${UUID.randomUUID()}.$extension")
+        val copied = runCatching {
+            ctx.contentResolver.openInputStream(uri)?.use { input ->
+                destination.outputStream().use { output -> input.copyTo(output) }
+            } != null
+        }.getOrDefault(false)
+        if (!copied || destination.length() == 0L) {
+            destination.delete()
+            return null
+        }
+        return ResourceItem(
+            type = ResourceType.IMAGE,
+            name = displayName,
+            path = destination.path,
+            mime = mime,
+            size = destination.length(),
+        )
+    }
+
+    /**
+     * 相机拍照专用：直接把相机写出的照片文件移动（或保留）为资源库文件，
+     * 不再经过 content URI 复制，避免照片在复制失败时被误删。
+     */
+    fun importCameraPhoto(file: File): ResourceItem? {
+        if (!file.exists() || file.length() == 0L) return null
+        val destination = File(mediaDir, "${UUID.randomUUID()}.jpg")
+        val stored = if (runCatching { file.renameTo(destination) }.getOrDefault(false)) {
+            destination
+        } else {
+            file
+        }
+        val item = ResourceItem(
+            type = ResourceType.IMAGE,
+            name = "拍摄照片",
+            path = stored.path,
+            mime = "image/jpeg",
+            size = stored.length(),
+        )
+        items = listOf(item) + items
+        persist()
+        return item
+    }
+
+    fun importText(uri: Uri): ResourceItem? {
+        val ctx = appContext
+        val content = runCatching {
+            ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+        }.getOrNull() ?: return null
+        val name = displayName(uri)?.substringBeforeLast('.')?.takeIf { it.isNotBlank() }
+            ?: "导入的文本"
+        return createText(name, content)
+    }
+
+    fun createText(title: String, content: String): ResourceItem {
+        val file = File(mediaDir, "${UUID.randomUUID()}.txt")
+        runCatching { file.writeText(content, Charsets.UTF_8) }
+        val item = ResourceItem(
+            type = ResourceType.TEXT,
+            name = title.ifBlank { "未命名文本" },
+            path = file.path,
+            mime = "text/plain",
+            text = content,
+            size = content.toByteArray(Charsets.UTF_8).size.toLong(),
+        )
+        items = listOf(item) + items
+        persist()
+        return item
+    }
+
+    fun updateText(id: String, title: String, content: String) {
+        items = items.map { item ->
+            if (item.id == id && item.type == ResourceType.TEXT) {
+                runCatching {
+                    val file = if (item.path.isNotBlank()) File(item.path) else File(mediaDir, "${item.id}.txt")
+                    file.writeText(content, Charsets.UTF_8)
+                    file.path
+                }.getOrDefault(item.path).let { path ->
+                    item.copy(
+                        name = title.ifBlank { "未命名文本" },
+                        text = content,
+                        path = path,
+                        size = content.toByteArray(Charsets.UTF_8).size.toLong(),
+                    )
+                }
+            } else item
+        }
+        persist()
+    }
+
+    fun updateTextImages(id: String, imageIds: List<String>) {
+        items = items.map { item ->
+            if (item.id == id && item.type == ResourceType.TEXT) {
+                item.copy(imageIds = imageIds.distinct())
+            } else item
+        }
+        persist()
+    }
+
+    fun renameItem(id: String, name: String) {
+        items = items.map { if (it.id == id) it.copy(name = name.ifBlank { it.name }) else it }
+        persist()
+    }
+
+    fun toggleFavorite(id: String) {
+        items = items.map { if (it.id == id) it.copy(favorite = !it.favorite) else it }
+        persist()
+    }
+
+    fun deleteItem(id: String) {
+        val target = item(id) ?: return
+        // 引用模式只删除资源库中的记录，绝不触碰相册里的原图。
+        if (!target.isReference && target.path.isNotBlank()) {
+            runCatching { File(target.path).delete() }
+        }
+        items = items.filterNot { it.id == id }
+        albums = albums.map { it.copy(itemIds = it.itemIds.filterNot { pid -> pid == id }) }
+        comics = comics.map { it.copy(panelIds = it.panelIds.filterNot { pid -> pid == id }) }
+        persist()
+    }
+
+    fun createAlbum(name: String): ImageSet {
+        val album = ImageSet(name = name.ifBlank { "未命名图片集" })
+        albums = listOf(album) + albums
+        persist()
+        return album
+    }
+
+    fun renameAlbum(id: String, name: String) {
+        albums = albums.map { if (it.id == id) it.copy(name = name.ifBlank { it.name }) else it }
+        persist()
+    }
+
+    fun deleteAlbum(id: String) {
+        albums = albums.filterNot { it.id == id }
+        persist()
+    }
+
+    fun addImagesToAlbum(albumId: String, itemIds: List<String>) {
+        albums = albums.map { album ->
+            if (album.id == albumId) {
+                album.copy(itemIds = album.itemIds + itemIds.filterNot { album.itemIds.contains(it) })
+            } else album
+        }
+        persist()
+    }
+
+    fun removeImageFromAlbum(albumId: String, itemId: String) {
+        albums = albums.map { album ->
+            if (album.id == albumId) album.copy(itemIds = album.itemIds.filterNot { it == itemId }) else album
+        }
+        persist()
+    }
+
+    fun createComic(name: String, panelIds: List<String>): Comic {
+        val comic = Comic(name = name.ifBlank { "未命名漫画" }, panelIds = panelIds)
+        comics = listOf(comic) + comics
+        persist()
+        return comic
+    }
+
+    fun updateComic(
+        id: String,
+        name: String? = null,
+        direction: ReadingDirection? = null,
+        effect: ComicEffect? = null,
+    ) {
+        comics = comics.map { comic ->
+            if (comic.id != id) comic else comic.copy(
+                name = name?.ifBlank { comic.name } ?: comic.name,
+                direction = direction ?: comic.direction,
+                effect = effect ?: comic.effect,
+            )
+        }
+        persist()
+    }
+
+    fun renameComic(id: String, name: String) = updateComic(id, name = name)
+
+    fun deleteComic(id: String) {
+        comics = comics.filterNot { it.id == id }
+        persist()
+    }
+
+    fun addPanels(comicId: String, itemIds: List<String>) {
+        comics = comics.map { comic ->
+            if (comic.id == comicId) {
+                comic.copy(panelIds = comic.panelIds + itemIds.filterNot { comic.panelIds.contains(it) })
+            } else comic
+        }
+        persist()
+    }
+
+    fun removePanel(comicId: String, itemId: String) {
+        comics = comics.map { comic ->
+            if (comic.id == comicId) comic.copy(panelIds = comic.panelIds.filterNot { it == itemId }) else comic
+        }
+        persist()
+    }
+
+    fun movePanel(comicId: String, itemId: String, offset: Int) {
+        comics = comics.map { comic ->
+            if (comic.id != comicId) return@map comic
+            val list = comic.panelIds.toMutableList()
+            val index = list.indexOf(itemId)
+            val target = index + offset
+            if (index >= 0 && target in list.indices) {
+                val moved = list.removeAt(index)
+                list.add(target, moved)
+                comic.copy(panelIds = list)
+            } else comic
+        }
+        persist()
+    }
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        appContext.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (column >= 0 && cursor.moveToFirst()) cursor.getString(column) else null
+        }
+    }.getOrNull()
+
+    private fun uriSize(uri: Uri): Long = runCatching {
+        appContext.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            val column = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (column >= 0 && cursor.moveToFirst()) cursor.getLong(column) else 0L
+        }
+    }.getOrNull() ?: 0L
+
+    /** 把引用模式的图片落地为应用内文件，用于修复漫画分镜和小说插图失效。 */
+    private fun materializeReference(item: ResourceItem): ResourceItem? {
+        if (!item.isReference || !item.path.startsWith("content://")) return null
+        val uri = Uri.parse(item.path)
+        val mime = item.mime.ifBlank { "image/jpeg" }
+        val extension = when {
+            mime.contains("png") -> "png"
+            mime.contains("webp") -> "webp"
+            mime.contains("gif") -> "gif"
+            mime.contains("heic") -> "heic"
+            else -> "jpg"
+        }
+        val destination = File(mediaDir, "${UUID.randomUUID()}.$extension")
+        val copied = runCatching {
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
+                destination.outputStream().use { output -> input.copyTo(output) }
+            } != null
+        }.getOrDefault(false)
+        if (!copied || destination.length() == 0L) {
+            destination.delete()
+            return null
+        }
+        return item.copy(path = destination.path, isReference = false, size = destination.length())
+    }
+
+    private fun load() {
+        if (!indexFile.exists()) return
+        runCatching {
+            val root = JSONObject(indexFile.readText(Charsets.UTF_8))
+            items = root.optJSONArray("items").orEmpty().map { json ->
+                ResourceItem(
+                    id = json.optString("id", UUID.randomUUID().toString()),
+                    type = if (json.optString("type") == "TEXT") ResourceType.TEXT else ResourceType.IMAGE,
+                    name = json.optString("name", "未命名"),
+                    path = json.optString("path", ""),
+                    mime = json.optString("mime", ""),
+                    text = json.optString("text", ""),
+                    createdAt = json.optLong("createdAt", System.currentTimeMillis()),
+                    size = json.optLong("size", 0L),
+                    width = json.optInt("width", 0),
+                    height = json.optInt("height", 0),
+                    favorite = json.optBoolean("favorite", false),
+                    isReference = json.optBoolean("isReference", false),
+                    imageIds = json.optJSONArray("imageIds").asStringList(),
+                )
+            }
+            albums = root.optJSONArray("albums").orEmpty().map { json ->
+                ImageSet(
+                    id = json.optString("id", UUID.randomUUID().toString()),
+                    name = json.optString("name", "未命名图片集"),
+                    itemIds = json.optJSONArray("itemIds").asStringList(),
+                    createdAt = json.optLong("createdAt", System.currentTimeMillis()),
+                )
+            }
+            comics = root.optJSONArray("comics").orEmpty().map { json ->
+                Comic(
+                    id = json.optString("id", UUID.randomUUID().toString()),
+                    name = json.optString("name", "未命名漫画"),
+                    panelIds = json.optJSONArray("panelIds").asStringList(),
+                    direction = if (json.optString("direction") == "HORIZONTAL")
+                        ReadingDirection.HORIZONTAL else ReadingDirection.VERTICAL,
+                    effect = when (json.optString("effect")) {
+                        "MONOCHROME" -> ComicEffect.MONOCHROME
+                        "INK" -> ComicEffect.INK
+                        else -> ComicEffect.ORIGINAL
+                    },
+                    createdAt = json.optLong("createdAt", System.currentTimeMillis()),
+                )
+            }
+
+            // 旧数据中漫画/小说使用的引用图片，启动时尝试转为本地文件，避免后台清理后失效。
+            val featureIds = comics.flatMap { it.panelIds }.toSet() +
+                items.filter { it.type == ResourceType.TEXT }.flatMap { it.imageIds }
+            var migrated = false
+            items = items.map { item ->
+                if (item.isReference && item.id in featureIds) {
+                    materializeReference(item)?.also { migrated = true } ?: item
+                } else item
+            }
+            if (migrated) persist()
+        }
+    }
+
+    private fun persist() {
+        val root = JSONObject()
+        val itemArray = JSONArray()
+        items.forEach { item ->
+            itemArray.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("type", item.type.name)
+                    put("name", item.name)
+                    put("path", item.path)
+                    put("mime", item.mime)
+                    put("text", item.text)
+                    put("createdAt", item.createdAt)
+                    put("size", item.size)
+                    put("width", item.width)
+                    put("height", item.height)
+                    put("favorite", item.favorite)
+                    put("isReference", item.isReference)
+                    put("imageIds", JSONArray(item.imageIds))
+                },
+            )
+        }
+        root.put("items", itemArray)
+
+        val albumArray = JSONArray()
+        albums.forEach { album ->
+            albumArray.put(
+                JSONObject().apply {
+                    put("id", album.id)
+                    put("name", album.name)
+                    put("itemIds", JSONArray(album.itemIds))
+                    put("createdAt", album.createdAt)
+                },
+            )
+        }
+        root.put("albums", albumArray)
+
+        val comicArray = JSONArray()
+        comics.forEach { comic ->
+            comicArray.put(
+                JSONObject().apply {
+                    put("id", comic.id)
+                    put("name", comic.name)
+                    put("panelIds", JSONArray(comic.panelIds))
+                    put("direction", comic.direction.name)
+                    put("effect", comic.effect.name)
+                    put("createdAt", comic.createdAt)
+                },
+            )
+        }
+        root.put("comics", comicArray)
+        runCatching { indexFile.writeText(root.toString(), Charsets.UTF_8) }
+    }
+
+    private fun JSONArray?.orEmpty(): List<JSONObject> =
+        this?.let { array -> (0 until array.length()).mapNotNull { array.optJSONObject(it) } } ?: emptyList()
+
+    /** ID 数组里存的是字符串，不能用解析对象的 orEmpty()。 */
+    private fun JSONArray?.asStringList(): List<String> =
+        this?.let { array ->
+            (0 until array.length()).map { array.optString(it) }.filter { it.isNotBlank() }
+        } ?: emptyList()
+}

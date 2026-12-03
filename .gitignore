@@ -1,0 +1,18 @@
+# IDE / 本地工具
+*.iml
+.gradle/
+/.idea/
+/.workbuddy/
+.DS_Store
+.kotlin/
+
+# 本地 SDK 路径
+/local.properties
+
+# 构建产物
+/build
+/captures
+.externalNativeBuild
+.cxx
+*.hprof
+*.log
