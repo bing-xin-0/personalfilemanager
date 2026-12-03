@@ -21,4 +21,10 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        // 引用模式的图片靠授权访问：回到前台时重新定位，权限恢复后图片会自动回来。
+        LibraryRepository.refreshReferencePaths()
+    }
 }

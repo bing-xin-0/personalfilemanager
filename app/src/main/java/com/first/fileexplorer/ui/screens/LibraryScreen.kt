@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
@@ -53,6 +54,7 @@ import com.first.fileexplorer.ui.components.ConfirmDialog
 import com.first.fileexplorer.ui.components.EmptyState
 import com.first.fileexplorer.ui.components.LocalImage
 import com.first.fileexplorer.ui.components.NameDialog
+import com.first.fileexplorer.ui.components.ResourceLocationDialog
 import com.first.fileexplorer.ui.components.TabScaffold
 import com.first.fileexplorer.util.NovelParser
 import com.first.fileexplorer.util.formatDate
@@ -67,6 +69,7 @@ fun LibraryScreen(actions: AppActions) {
     var menuFor by remember { mutableStateOf<ResourceItem?>(null) }
     var renameFor by remember { mutableStateOf<ResourceItem?>(null) }
     var deleteFor by remember { mutableStateOf<ResourceItem?>(null) }
+    var infoFor by remember { mutableStateOf<ResourceItem?>(null) }
 
     val allItems = LibraryRepository.items
     val visible = allItems.filter { item ->
@@ -199,6 +202,17 @@ fun LibraryScreen(actions: AppActions) {
             text = {
                 Column {
                     androidx.compose.material3.TextButton(
+                        onClick = { infoFor = item; menuFor = null },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(
+                            Icons.Default.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text("  文件位置", modifier = Modifier.fillMaxWidth())
+                    }
+                    androidx.compose.material3.TextButton(
                         onClick = { renameFor = item; menuFor = null },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("重命名", modifier = Modifier.fillMaxWidth()) }
@@ -242,9 +256,21 @@ fun LibraryScreen(actions: AppActions) {
     deleteFor?.let { item ->
         ConfirmDialog(
             title = "删除资源",
-            message = "确定删除《${item.name}》吗？它也会从图片集和漫画中移除。",
+            message = if (item.isReference) {
+                "确定删除《${item.name}》吗？只会移除资源库中的记录，相册里的原图不受影响。"
+            } else {
+                "确定删除《${item.name}》吗？应用内的图片文件会被删除且无法恢复，同时会从图片集和漫画中移除。"
+            },
             onConfirm = { LibraryRepository.deleteItem(item.id); actions.toast("已删除") },
             onDismiss = { deleteFor = null },
+        )
+    }
+
+    infoFor?.let { item ->
+        ResourceLocationDialog(
+            item = item,
+            onDismiss = { infoFor = null },
+            onToast = actions.toast,
         )
     }
 }

@@ -10,7 +10,7 @@ import com.first.fileexplorer.data.ReadingDirection
 import com.first.fileexplorer.ui.AppActions
 import com.first.fileexplorer.ui.Screen
 import com.first.fileexplorer.ui.components.WorkHome
-import com.first.fileexplorer.util.buildChapters
+import com.first.fileexplorer.util.chaptersFor
 
 /**
  * 漫画作品首页：先看封面、简介和分章信息，再决定是否开始观看。
@@ -27,10 +27,17 @@ fun ComicHomeScreen(actions: AppActions, comicId: String) {
         return
     }
     val panels = LibraryRepository.itemsByIds(comic.panelIds)
-    val chapters = buildChapters(panels.size, comic.pagesPerChapter)
+    val chapters = chaptersFor(panels.size, comic.pagesPerChapter, comic.chapterSizes)
     val badges = buildList {
         add("${panels.size} 格")
-        add(if (comic.pagesPerChapter > 0) "${chapters.size} 章" else "未分章")
+        add(
+            when {
+                comic.chapterSizes.isNotEmpty() ->
+                    if (chapters.isEmpty()) "手动分章" else "${chapters.size} 章 · 手动"
+                comic.pagesPerChapter > 0 -> "${chapters.size} 章"
+                else -> "未分章"
+            },
+        )
         add(if (comic.direction == ReadingDirection.VERTICAL) "纵向下滑" else "横向翻页")
         if (comic.direction == ReadingDirection.VERTICAL && comic.seamless) add("无框")
         add(

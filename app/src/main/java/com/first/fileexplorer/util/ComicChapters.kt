@@ -32,3 +32,37 @@ fun chapterIndexOf(page: Int, chapters: List<ComicChapter>): Int {
     val index = chapters.indexOfFirst { page in it.start..it.end }
     return if (index >= 0) index else 0
 }
+
+/**
+ * 手动分章：按 [sizes] 里每章的页数依次切分。
+ *
+ * 0 页的章节会被跳过；页数总和与 [total] 不一致时按实际数量截断，多出来的页数并入最后一章。
+ */
+fun buildManualChapters(total: Int, sizes: List<Int>): List<ComicChapter> {
+    if (total <= 0) return emptyList()
+    val chapters = ArrayList<ComicChapter>(sizes.size)
+    var start = 0
+    for (size in sizes) {
+        if (start >= total) break
+        if (size <= 0) continue
+        val end = minOf(start + size, total) - 1
+        chapters += ComicChapter(start, end)
+        start = end + 1
+    }
+    if (start < total) {
+        if (chapters.isEmpty()) {
+            chapters += ComicChapter(0, total - 1)
+        } else {
+            chapters[chapters.lastIndex] = ComicChapter(chapters.last().start, total - 1)
+        }
+    }
+    return chapters
+}
+
+/** 漫画实际使用的章节：手动分章的章节优先，否则按每章页数均分。 */
+fun chaptersFor(total: Int, pagesPerChapter: Int, chapterSizes: List<Int>): List<ComicChapter> =
+    if (chapterSizes.isNotEmpty()) {
+        buildManualChapters(total, chapterSizes)
+    } else {
+        buildChapters(total, pagesPerChapter)
+    }

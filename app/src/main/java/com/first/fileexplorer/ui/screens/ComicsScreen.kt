@@ -30,11 +30,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Rotate90DegreesCcw
 import androidx.compose.material.icons.filled.Rotate90DegreesCw
@@ -57,6 +59,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,6 +67,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,6 +91,7 @@ import com.first.fileexplorer.ui.components.rotatedAspectRatio
 import com.first.fileexplorer.util.ComicChapter
 import com.first.fileexplorer.util.buildChapters
 import com.first.fileexplorer.util.chapterIndexOf
+import com.first.fileexplorer.util.chaptersFor
 import com.first.fileexplorer.util.comicColorFilter
 import com.first.fileexplorer.util.rememberLocalImage
 import kotlinx.coroutines.launch
@@ -265,8 +270,13 @@ fun ComicDetailScreen(actions: AppActions, comicId: String) {
     var name by remember(comicId) { mutableStateOf(comic.name) }
     var intro by remember(comicId) { mutableStateOf(comic.intro) }
     var picking by remember { mutableStateOf(false) }
+    // 手动分章时记录正在往哪一章添加图片。
+    var pickingChapter by remember { mutableStateOf<Int?>(null) }
     var deleting by remember { mutableStateOf(false) }
     var editingPages by remember { mutableStateOf(false) }
+    // 手动分章时被收起的章节索引：大章节收起后不用一路滑过所有图片就能到达下一章。
+    val collapsedChapters = remember(comicId) { mutableStateListOf<Int>() }
+    val collapsedNow = collapsedChapters.toSet()
 
     fun saveMeta() {
         LibraryRepository.updateComic(comic.id, name = name, intro = intro)
@@ -378,18 +388,62 @@ fun ComicDetailScreen(actions: AppActions, comicId: String) {
                         }
                     }
                     Text("分章", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 16.dp))
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            if (comic.pagesPerChapter > 0) {
-                                "每章 ${comic.pagesPerChapter} 页 · 共 ${buildChapters(panels.size, comic.pagesPerChapter).size} 章"
-                            } else {
-                                "未分章，整篇作为一章"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(onClick = { editingPages = true }) { Text("设置每章页数") }
+                    if (comic.chapterSizes.isEmpty()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (comic.pagesPerChapter > 0) {
+                                    "按页数自动 · 每章 ${comic.pagesPerChapter} 页，共 ${buildChapters(panels.size, comic.pagesPerChapter).size} 章"
+                                } else {
+                                    "未分章，整篇作为一章"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { editingPages = true }) { Text("每章页数") }
+                        }
+                        TextButton(onClick = { LibraryRepository.enableManualChapters(comic.id) }) {
+                            Text("改为按章节添加")
+                        }
+                    } else {
+                        val chapterCount = comic.chapterSizes.size
+                        val allCollapsed = (0 until chapterCount).all { it in collapsedNow }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "按章节添加 · 共 $chapterCount 章",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Text(
+                                    if (allCollapsed) "已全部收起" else "点章节标题可收起",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                )
+                            }
+                            TextButton(
+                                onClick = {
+                                    if (allCollapsed) {
+                                        collapsedChapters.clear()
+                                    } else {
+                                        collapsedChapters.clear()
+                                        collapsedChapters.addAll(0 until chapterCount)
+                                    }
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Text(
+                                    if (allCollapsed) "全部展开" else "全部收起",
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            }
+                            TextButton(
+                                onClick = { LibraryRepository.disableManualChapters(comic.id) },
+                                contentPadding = PaddingValues(horizontal = 8.dp),
+                            ) {
+                                Text("改为按页数", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
                     }
                     Row(
                         Modifier
@@ -417,31 +471,100 @@ fun ComicDetailScreen(actions: AppActions, comicId: String) {
                             Text("  一键倒序")
                         }
                     }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    ) {
-                        OutlinedButton(
-                            onClick = { picking = true },
-                            modifier = Modifier.weight(1f),
-                        ) { Text("从资源库选择") }
-                        FilledTonalButton(
-                            onClick = {
-                                actions.importImagesFor("comic") { ids ->
-                                    if (ids.isEmpty()) return@importImagesFor
-                                    LibraryRepository.addPanels(comic.id, ids)
-                                    actions.toast("已导入 ${ids.size} 格分镜")
-                                }
-                            },
-                            modifier = Modifier.weight(1f),
+                    if (comic.chapterSizes.isEmpty()) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(bottom = 8.dp),
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null)
-                            Text("  直接导入图片")
+                            OutlinedButton(
+                                onClick = { picking = true },
+                                modifier = Modifier.weight(1f),
+                            ) { Text("从资源库选择") }
+                            FilledTonalButton(
+                                onClick = {
+                                    actions.importImagesFor("comic") { ids ->
+                                        if (ids.isEmpty()) return@importImagesFor
+                                        LibraryRepository.addPanels(comic.id, ids)
+                                        actions.toast("已导入 ${ids.size} 格分镜")
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null)
+                                Text("  直接导入图片")
+                            }
                         }
                     }
                 }
             }
-            if (panels.isEmpty()) {
+            if (comic.chapterSizes.isNotEmpty()) {
+                // 手动分章：按章节分组显示，每章都能单独添加图片。
+                var offset = 0
+                comic.chapterSizes.forEachIndexed { chapterIndex, size ->
+                    val chapterPanels = if (offset >= panels.size) {
+                        emptyList()
+                    } else {
+                        panels.subList(offset, (offset + size).coerceAtMost(panels.size))
+                    }
+                    offset += size
+                    val collapsed = chapterIndex in collapsedNow
+                    item("chapter-$chapterIndex") {
+                        ChapterHeader(
+                            chapterIndex = chapterIndex,
+                            pageCount = chapterPanels.size,
+                            collapsed = collapsed,
+                            canRemove = comic.chapterSizes.size > 1,
+                            onToggle = {
+                                if (!collapsedChapters.remove(chapterIndex)) {
+                                    collapsedChapters.add(chapterIndex)
+                                }
+                            },
+                            onPick = { pickingChapter = chapterIndex },
+                            onImport = {
+                                actions.importImagesFor("comic-chapter-$chapterIndex") { ids ->
+                                    if (ids.isEmpty()) return@importImagesFor
+                                    LibraryRepository.addPanelsToChapter(comic.id, chapterIndex, ids)
+                                    actions.toast("已添加 ${ids.size} 页到第 ${chapterIndex + 1} 章")
+                                }
+                            },
+                            onRemove = {
+                                // 删章后后面的章节索引整体前移，收起状态一起跟着调整。
+                                collapsedChapters.remove(chapterIndex)
+                                for (i in collapsedChapters.indices) {
+                                    if (collapsedChapters[i] > chapterIndex) collapsedChapters[i] -= 1
+                                }
+                                LibraryRepository.removeChapter(comic.id, chapterIndex)
+                            },
+                        )
+                    }
+                    // 收起的章节不再渲染图片项，列表长度立刻变短，能直接滑到下一章。
+                    if (!collapsed) {
+                        listItems(chapterPanels, key = { it.id }) { panel ->
+                            val indexInChapter = chapterPanels.indexOfFirst { it.id == panel.id }
+                            PanelCard(
+                                panel = panel,
+                                indexLabel = indexInChapter + 1,
+                                canMoveUp = indexInChapter > 0,
+                                canMoveDown = indexInChapter < chapterPanels.lastIndex,
+                                onMoveUp = { LibraryRepository.movePanel(comic.id, panel.id, -1) },
+                                onMoveDown = { LibraryRepository.movePanel(comic.id, panel.id, 1) },
+                                onRemove = { LibraryRepository.removePanel(comic.id, panel.id) },
+                            )
+                        }
+                    }
+                }
+                item("add-chapter") {
+                    OutlinedButton(
+                        onClick = { LibraryRepository.addChapter(comic.id) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null)
+                        Text("  添加新章节")
+                    }
+                }
+            } else if (panels.isEmpty()) {
                 item("empty") {
                     Text(
                         "还没有分镜，添加照片后就可以开始阅读了。",
@@ -455,39 +578,16 @@ fun ComicDetailScreen(actions: AppActions, comicId: String) {
                 }
             } else {
                 listItems(panels, key = { it.id }) { panel ->
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp),
-                    ) {
-                        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            LocalImage(
-                                panel.path,
-                                Modifier
-                                    .size(72.dp)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                            )
-                            Text(
-                                "${comic.panelIds.indexOf(panel.id) + 1}. ${panel.name}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 8.dp),
-                                maxLines = 2,
-                            )
-                            IconButton(
-                                onClick = { LibraryRepository.movePanel(comic.id, panel.id, -1) },
-                                enabled = comic.panelIds.first() != panel.id,
-                            ) { Icon(Icons.Default.KeyboardArrowUp, contentDescription = "上移") }
-                            IconButton(
-                                onClick = { LibraryRepository.movePanel(comic.id, panel.id, 1) },
-                                enabled = comic.panelIds.last() != panel.id,
-                            ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "下移") }
-                            IconButton(onClick = { LibraryRepository.removePanel(comic.id, panel.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "移除")
-                            }
-                        }
-                    }
+                    val index = comic.panelIds.indexOf(panel.id)
+                    PanelCard(
+                        panel = panel,
+                        indexLabel = index + 1,
+                        canMoveUp = index > 0,
+                        canMoveDown = index < panels.lastIndex,
+                        onMoveUp = { LibraryRepository.movePanel(comic.id, panel.id, -1) },
+                        onMoveDown = { LibraryRepository.movePanel(comic.id, panel.id, 1) },
+                        onRemove = { LibraryRepository.removePanel(comic.id, panel.id) },
+                    )
                 }
             }
             item("delete") {
@@ -512,6 +612,18 @@ fun ComicDetailScreen(actions: AppActions, comicId: String) {
             onDismiss = { picking = false },
         )
     }
+    pickingChapter?.let { chapterIndex ->
+        ImagePickerDialog(
+            images = LibraryRepository.imageItems(),
+            title = "添加到第 ${chapterIndex + 1} 章",
+            onConfirm = { ids ->
+                LibraryRepository.addPanelsToChapter(comic.id, chapterIndex, ids)
+                if (ids.isNotEmpty()) actions.toast("已添加 ${ids.size} 页")
+                pickingChapter = null
+            },
+            onDismiss = { pickingChapter = null },
+        )
+    }
     if (deleting) {
         ConfirmDialog(
             title = "删除漫画",
@@ -530,6 +642,114 @@ fun ComicDetailScreen(actions: AppActions, comicId: String) {
             },
             onDismiss = { editingPages = false },
         )
+    }
+}
+
+/** 手动分章时每章的标题行：点击收起 / 展开，右侧是资源库、拍摄导入与删除本章。 */
+@Composable
+private fun ChapterHeader(
+    chapterIndex: Int,
+    pageCount: Int,
+    collapsed: Boolean,
+    canRemove: Boolean,
+    onToggle: () -> Unit,
+    onPick: () -> Unit,
+    onImport: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp, bottom = 2.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(
+                if (collapsed) {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                } else {
+                    Color.Transparent
+                },
+            )
+            .clickable(onClick = onToggle)
+            .padding(start = 8.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            if (collapsed) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
+            contentDescription = if (collapsed) "展开本章" else "收起本章",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Column(
+            Modifier
+                .weight(1f)
+                .padding(start = 4.dp),
+        ) {
+            Text("第 ${chapterIndex + 1} 章", style = MaterialTheme.typography.labelLarge)
+            Text(
+                buildString {
+                    append(if (pageCount == 0) "还没有图片" else "$pageCount 页")
+                    if (collapsed) append(" · 已收起")
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        IconButton(onClick = onPick) {
+            Icon(Icons.Default.PhotoLibrary, contentDescription = "从资源库添加")
+        }
+        IconButton(onClick = onImport) {
+            Icon(Icons.Default.AddPhotoAlternate, contentDescription = "拍摄或导入")
+        }
+        IconButton(onClick = onRemove, enabled = canRemove) {
+            Icon(
+                Icons.Default.Delete,
+                contentDescription = "删除本章",
+                tint = if (canRemove) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
+            )
+        }
+    }
+}
+
+/** 编辑页里的一格分镜：缩略图、序号与上移 / 下移 / 移除。 */
+@Composable
+private fun PanelCard(
+    panel: ResourceItem,
+    indexLabel: Int,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 8.dp),
+    ) {
+        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            LocalImage(
+                panel.path,
+                Modifier
+                    .size(72.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            )
+            Text(
+                "$indexLabel. ${panel.name}",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp),
+                maxLines = 2,
+            )
+            IconButton(onClick = onMoveUp, enabled = canMoveUp) {
+                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "上移")
+            }
+            IconButton(onClick = onMoveDown, enabled = canMoveDown) {
+                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "下移")
+            }
+            IconButton(onClick = onRemove) {
+                Icon(Icons.Default.Delete, contentDescription = "移除")
+            }
+        }
     }
 }
 
@@ -552,8 +772,8 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
     val filter = comicColorFilter(comic.effect)
     // 横屏 = 整篇漫画统一顺时针旋转 90°，再点一次回到竖屏。
     val rotation = if (comic.landscape) 90 else 0
-    val chapters = remember(panels.size, comic.pagesPerChapter) {
-        buildChapters(panels.size, comic.pagesPerChapter)
+    val chapters = remember(panels.size, comic.pagesPerChapter, comic.chapterSizes) {
+        chaptersFor(panels.size, comic.pagesPerChapter, comic.chapterSizes)
     }
     val chapterIndex = chapterIndexOf(currentIndex, chapters)
     val currentChapter = chapters.getOrNull(chapterIndex)
@@ -758,6 +978,7 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
             chapters = chapters,
             currentPage = currentIndex,
             pagesPerChapter = comic.pagesPerChapter,
+            manual = comic.chapterSizes.isNotEmpty(),
             onSelect = { page -> showChapters = false; goTo(page) },
             onEditPages = { showChapters = false; editingPages = true },
             onDismiss = { showChapters = false },
@@ -786,6 +1007,7 @@ private fun ChapterDialog(
     chapters: List<ComicChapter>,
     currentPage: Int,
     pagesPerChapter: Int,
+    manual: Boolean,
     onSelect: (Int) -> Unit,
     onEditPages: () -> Unit,
     onDismiss: () -> Unit,
@@ -798,16 +1020,18 @@ private fun ChapterDialog(
             Column {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (pagesPerChapter > 0) {
-                            "每章 $pagesPerChapter 页 · 共 ${chapters.size} 章"
-                        } else {
-                            "未分章 · 全篇 ${chapters.sumOf { it.pageCount }} 页"
+                        when {
+                            manual -> "按章节添加 · 共 ${chapters.size} 章"
+                            pagesPerChapter > 0 -> "每章 $pagesPerChapter 页 · 共 ${chapters.size} 章"
+                            else -> "未分章 · 全篇 ${chapters.sumOf { it.pageCount }} 页"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onEditPages) { Text("每章页数") }
+                    if (!manual) {
+                        TextButton(onClick = onEditPages) { Text("每章页数") }
+                    }
                 }
                 LazyColumn(Modifier.heightIn(max = (chapters.size * 44).coerceIn(44, 320).dp)) {
                     chapters.forEachIndexed { index, chapter ->

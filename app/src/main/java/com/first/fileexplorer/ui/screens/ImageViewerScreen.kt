@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -62,6 +63,7 @@ import com.first.fileexplorer.ui.Screen
 import com.first.fileexplorer.ui.components.ConfirmDialog
 import com.first.fileexplorer.ui.components.LightSystemBarIcons
 import com.first.fileexplorer.ui.components.NameDialog
+import com.first.fileexplorer.ui.components.ResourceLocationDialog
 import com.first.fileexplorer.util.formatSize
 import com.first.fileexplorer.util.rememberLocalImage
 import kotlin.math.abs
@@ -81,6 +83,7 @@ fun ImageViewerScreen(
     var creatingAlbum by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var showLocation by remember { mutableStateOf(false) }
 
     if (items.isEmpty()) {
         AlertDialog(
@@ -140,6 +143,9 @@ fun ImageViewerScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { showLocation = true }) {
+                        Icon(Icons.Outlined.Info, contentDescription = "文件位置")
+                    }
                     IconButton(onClick = { LibraryRepository.toggleFavorite(current.id) }) {
                         Icon(
                             if (current.favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -148,7 +154,8 @@ fun ImageViewerScreen(
                         )
                     }
                     IconButton(onClick = {
-                        val shareUri = if (current.isReference || current.path.startsWith("content://")) {
+                        val shareUri = if (current.path.startsWith("content://")) {
+                            // 引用模式直接分享相册原图；修复引用后 path 也可能变成本地文件路径。
                             Uri.parse(current.path)
                         } else {
                             val file = java.io.File(current.path)
@@ -328,6 +335,14 @@ fun ImageViewerScreen(
                 else index = safeIndex.coerceAtMost(items.size - 2).coerceAtLeast(0)
             },
             onDismiss = { confirmDelete = false },
+        )
+    }
+
+    if (showLocation) {
+        ResourceLocationDialog(
+            item = current,
+            onDismiss = { showLocation = false },
+            onToast = actions.toast,
         )
     }
 
