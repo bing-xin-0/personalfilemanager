@@ -2,8 +2,6 @@
 
 package com.first.fileexplorer.ui.screens
 
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,13 +25,17 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Rotate90DegreesCcw
+import androidx.compose.material.icons.filled.Rotate90DegreesCw
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -54,12 +56,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.first.fileexplorer.data.Comic
 import com.first.fileexplorer.data.ComicEffect
@@ -73,7 +77,12 @@ import com.first.fileexplorer.ui.components.ImagePickerDialog
 import com.first.fileexplorer.ui.components.LightSystemBarIcons
 import com.first.fileexplorer.ui.components.LocalImage
 import com.first.fileexplorer.ui.components.NameDialog
+import com.first.fileexplorer.ui.components.RotatedFitImage
 import com.first.fileexplorer.ui.components.TabScaffold
+import com.first.fileexplorer.ui.components.rotatedAspectRatio
+import com.first.fileexplorer.util.ComicChapter
+import com.first.fileexplorer.util.buildChapters
+import com.first.fileexplorer.util.chapterIndexOf
 import com.first.fileexplorer.util.comicColorFilter
 import com.first.fileexplorer.util.rememberLocalImage
 import kotlinx.coroutines.launch
@@ -149,7 +158,7 @@ fun ComicsScreen(actions: AppActions) {
                         ComicCard(
                             comic = comic,
                             cover = LibraryRepository.item(comic.panelIds.firstOrNull().orEmpty()),
-                            onClick = { actions.navigate(Screen.ComicDetail(comic.id)) },
+                            onClick = { actions.navigate(Screen.ComicReader(comic.id)) },
                             onDelete = { deleting = comic },
                         )
                     }
@@ -252,6 +261,7 @@ fun ComicDetailScreen(actions: AppActions, comicId: String) {
     var name by remember(comicId) { mutableStateOf(comic.name) }
     var picking by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var editingPages by remember { mutableStateOf(false) }
     val panels = LibraryRepository.itemsByIds(comic.panelIds)
 
     Scaffold(
@@ -317,6 +327,20 @@ fun ComicDetailScreen(actions: AppActions, comicId: String) {
                         },
                     )
                 }
+            }
+            Text("分章", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 16.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (comic.pagesPerChapter > 0) {
+                        "每章 ${comic.pagesPerChapter} 页 · 共 ${buildChapters(panels.size, comic.pagesPerChapter).size} 章"
+                    } else {
+                        "未分章，整篇作为一章"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { editingPages = true }) { Text("设置每章页数") }
             }
             Text(
                 "分镜顺序（共 ${panels.size} 格）",
@@ -425,6 +449,17 @@ fun ComicDetailScreen(actions: AppActions, comicId: String) {
             onDismiss = { deleting = false },
         )
     }
+    if (editingPages) {
+        PagesPerChapterDialog(
+            initial = comic.pagesPerChapter,
+            totalPages = panels.size,
+            onConfirm = { pages ->
+                LibraryRepository.updateComic(comic.id, pagesPerChapter = pages)
+                editingPages = false
+            },
+            onDismiss = { editingPages = false },
+        )
+    }
 }
 
 @Composable
@@ -439,15 +474,31 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
         return
     }
     val panels = LibraryRepository.itemsByIds(comic.panelIds)
-    val panelIds = panels.map { it.id }
     val vertical = comic.direction == ReadingDirection.VERTICAL
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val currentIndex = listState.firstVisibleItemIndex.coerceIn(0, panels.lastIndex.coerceAtLeast(0))
     val filter = comicColorFilter(comic.effect)
+    // 横屏 = 整篇漫画统一顺时针旋转 90°，再点一次回到竖屏。
+    val rotation = if (comic.landscape) 90 else 0
+    val chapters = remember(panels.size, comic.pagesPerChapter) {
+        buildChapters(panels.size, comic.pagesPerChapter)
+    }
+    val chapterIndex = chapterIndexOf(currentIndex, chapters)
+    val currentChapter = chapters.getOrNull(chapterIndex)
+    val hasNextChapter = chapterIndex < chapters.lastIndex
+    // 停在当前章节最后一页时，“下一格”变成“下一章”。
+    val atChapterEnd = currentChapter != null && currentIndex >= currentChapter.end
     LightSystemBarIcons()
+
     // 查看器以覆盖层方式打开，返回时仍停留在原来的分镜位置。
-    var viewingIndex by remember { mutableStateOf<Int?>(null) }
+    var viewingIndex by rememberSaveable { mutableStateOf<Int?>(null) }
+    var showChapters by rememberSaveable { mutableStateOf(false) }
+    var editingPages by rememberSaveable { mutableStateOf(false) }
+
+    fun toggleLandscape() {
+        LibraryRepository.toggleComicLandscape(comic.id)
+    }
 
     fun goTo(index: Int) {
         if (panels.isEmpty()) return
@@ -472,9 +523,19 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
                     ),
                     title = {
                         Column {
-                            Text(comic.name, style = MaterialTheme.typography.titleSmall)
                             Text(
-                                if (panels.isEmpty()) "还没有分镜" else "第 ${currentIndex + 1} / ${panels.size} 格",
+                                comic.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                if (panels.isEmpty()) {
+                                    "还没有分镜"
+                                } else {
+                                    "第 ${currentIndex + 1} / ${panels.size} 格" +
+                                        if (comic.landscape) " · 横屏" else " · 竖屏"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Color.White.copy(alpha = 0.7f),
                             )
@@ -486,8 +547,18 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
                         }
                     },
                     actions = {
+                        IconButton(onClick = { toggleLandscape() }, enabled = panels.isNotEmpty()) {
+                            Icon(
+                                if (comic.landscape) {
+                                    Icons.Default.Rotate90DegreesCcw
+                                } else {
+                                    Icons.Default.Rotate90DegreesCw
+                                },
+                                contentDescription = if (comic.landscape) "恢复竖屏" else "横屏查看",
+                            )
+                        }
                         IconButton(onClick = { actions.navigate(Screen.ComicDetail(comic.id)) }) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = "编辑分镜")
+                            Icon(Icons.Default.Edit, contentDescription = "编辑漫画")
                         }
                     },
                 )
@@ -497,20 +568,45 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
                     Modifier
                         .fillMaxWidth()
                         .background(Color(0xFF18181C))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     TextButton(onClick = { goTo(currentIndex - 1) }, enabled = currentIndex > 0) {
-                        Text("上一格", color = Color.White)
+                        Text(
+                            "上一格",
+                            color = if (currentIndex > 0) Color.White else Color.White.copy(alpha = 0.35f),
+                        )
                     }
-                    Text(
-                        if (vertical) "点击图片可缩放查看" else "左右滑动翻页 · 点击图片可缩放",
-                        color = Color.White.copy(alpha = 0.6f),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    TextButton(onClick = { goTo(currentIndex + 1) }, enabled = currentIndex < panels.lastIndex) {
-                        Text("下一格", color = Color.White)
+                    // 原来的提示文字位置改成章节入口，点开可选择章节或设置每章页数。
+                    TextButton(onClick = { showChapters = true }, enabled = panels.isNotEmpty()) {
+                        Text(
+                            if (chapters.size > 1) "第 ${chapterIndex + 1}/${chapters.size} 章" else "章节",
+                            color = if (panels.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.35f),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
+                        Icon(
+                            Icons.Default.KeyboardArrowDown,
+                            contentDescription = "选择章节",
+                            tint = Color.White.copy(alpha = 0.7f),
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            if (atChapterEnd && hasNextChapter) {
+                                goTo(chapters[chapterIndex + 1].start)
+                            } else {
+                                goTo(currentIndex + 1)
+                            }
+                        },
+                        enabled = currentIndex < panels.lastIndex,
+                    ) {
+                        Text(
+                            if (atChapterEnd && hasNextChapter) "下一章" else "下一格",
+                            color = if (currentIndex < panels.lastIndex) Color.White else Color.White.copy(alpha = 0.35f),
+                        )
                     }
                 }
             },
@@ -542,6 +638,7 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
                         ComicPanel(
                             panel = panel,
                             filter = filter,
+                            rotation = rotation,
                             fillViewport = false,
                             onClick = { openViewer(panel) },
                         )
@@ -550,7 +647,6 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
             } else {
                 LazyRow(
                     state = listState,
-                    reverseLayout = true,
                     flingBehavior = rememberSnapFlingBehavior(listState),
                     modifier = Modifier
                         .fillMaxSize()
@@ -563,6 +659,7 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
                             ComicPanel(
                                 panel = panel,
                                 filter = filter,
+                                rotation = rotation,
                                 fillViewport = true,
                                 onClick = { openViewer(panel) },
                             )
@@ -573,61 +670,201 @@ fun ComicReaderScreen(actions: AppActions, comicId: String) {
         }
 
         val viewing = viewingIndex
-        if (viewing != null && panelIds.isNotEmpty()) {
-            BackHandler { viewingIndex = null }
-            ImageViewerScreen(
-                actions = actions,
-                ids = panelIds,
+        if (viewing != null && panels.isNotEmpty()) {
+            ComicViewerScreen(
+                comicId = comic.id,
                 startIndex = viewing,
                 onClose = { viewingIndex = null },
             )
         }
     }
+
+    if (showChapters) {
+        ChapterDialog(
+            chapters = chapters,
+            currentPage = currentIndex,
+            pagesPerChapter = comic.pagesPerChapter,
+            onSelect = { page -> showChapters = false; goTo(page) },
+            onEditPages = { showChapters = false; editingPages = true },
+            onDismiss = { showChapters = false },
+        )
+    }
+    if (editingPages) {
+        PagesPerChapterDialog(
+            initial = comic.pagesPerChapter,
+            totalPages = panels.size,
+            onConfirm = { pages ->
+                LibraryRepository.updateComic(comic.id, pagesPerChapter = pages)
+                editingPages = false
+                showChapters = true
+            },
+            onDismiss = {
+                editingPages = false
+                showChapters = true
+            },
+        )
+    }
+}
+
+/** 章节选择：列出每章页码范围，当前章节高亮，可直接跳转。 */
+@Composable
+private fun ChapterDialog(
+    chapters: List<ComicChapter>,
+    currentPage: Int,
+    pagesPerChapter: Int,
+    onSelect: (Int) -> Unit,
+    onEditPages: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val current = chapterIndexOf(currentPage, chapters)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("章节") },
+        text = {
+            Column {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (pagesPerChapter > 0) {
+                            "每章 $pagesPerChapter 页 · 共 ${chapters.size} 章"
+                        } else {
+                            "未分章 · 全篇 ${chapters.sumOf { it.pageCount }} 页"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onEditPages) { Text("每章页数") }
+                }
+                LazyColumn(Modifier.heightIn(max = (chapters.size * 44).coerceIn(44, 320).dp)) {
+                    chapters.forEachIndexed { index, chapter ->
+                        item(key = chapter.start) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (index == current) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                        } else {
+                                            Color.Transparent
+                                        },
+                                    )
+                                    .clickable { onSelect(chapter.start) }
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "第 ${index + 1} 章",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (index == current) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    "第 ${chapter.start + 1}–${chapter.end + 1} 页",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+    )
+}
+
+/** 设定每章页数，留空或 0 表示不分章。 */
+@Composable
+private fun PagesPerChapterDialog(
+    initial: Int,
+    totalPages: Int,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var text by remember { mutableStateOf(if (initial > 0) initial.toString() else "") }
+    val pages = text.toIntOrNull()?.coerceIn(0, 999) ?: 0
+    val chapterCount = buildChapters(totalPages, pages).size
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("每章页数") },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { input -> text = input.filter { it.isDigit() }.take(3) },
+                    label = { Text("页数") },
+                    placeholder = { Text("留空表示不分章") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    if (pages > 0) {
+                        "共 $totalPages 页，将分成 $chapterCount 章"
+                    } else {
+                        "不分章，整篇作为一章"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = { onConfirm(pages) }) { Text("确定") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+    )
 }
 
 @Composable
 private fun ComicPanel(
     panel: ResourceItem,
     filter: androidx.compose.ui.graphics.ColorFilter?,
+    rotation: Int,
     fillViewport: Boolean,
     onClick: () -> Unit,
 ) {
     val image = rememberLocalImage(panel.path, if (fillViewport) 2048 else 1600)
+    val bitmap = image.bitmap
     Box(
         Modifier
-            .then(if (fillViewport) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
+            .then(
+                if (fillViewport) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (bitmap != null) {
+                                Modifier.aspectRatio(rotatedAspectRatio(bitmap, rotation))
+                            } else {
+                                Modifier.heightIn(min = 220.dp)
+                            },
+                        )
+                },
+            )
             .background(Color(0xFF08080A))
             .then(if (fillViewport) Modifier else Modifier.border(1.dp, Color(0xFF2A2A30)))
             .then(if (fillViewport) Modifier else Modifier.padding(6.dp))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        if (image.bitmap != null) {
-            Image(
-                bitmap = image.bitmap,
+        if (bitmap != null) {
+            RotatedFitImage(
+                bitmap = bitmap,
+                rotation = rotation,
                 contentDescription = panel.name,
-                modifier = if (fillViewport) {
-                    Modifier.fillMaxSize()
-                } else {
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 600.dp)
-                },
-                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
                 colorFilter = filter,
             )
         } else {
-            Box(
-                Modifier
-                    .then(if (fillViewport) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
-                    .heightIn(min = 220.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    if (image.failed) "原图不可用" else "加载中…",
-                    color = Color.White.copy(alpha = 0.5f),
-                )
-            }
+            Text(
+                if (image.failed) "原图不可用" else "加载中…",
+                color = Color.White.copy(alpha = 0.5f),
+            )
         }
     }
 }

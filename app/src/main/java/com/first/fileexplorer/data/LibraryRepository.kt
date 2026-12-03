@@ -61,6 +61,10 @@ data class Comic(
     val panelIds: List<String> = emptyList(),
     val direction: ReadingDirection = ReadingDirection.VERTICAL,
     val effect: ComicEffect = ComicEffect.ORIGINAL,
+    /** true 表示整篇漫画统一顺时针旋转 90°，再点一次恢复。 */
+    val landscape: Boolean = false,
+    /** 每章页数，0 表示不分章。 */
+    val pagesPerChapter: Int = 0,
     val createdAt: Long = System.currentTimeMillis(),
 )
 
@@ -378,18 +382,28 @@ object LibraryRepository {
         name: String? = null,
         direction: ReadingDirection? = null,
         effect: ComicEffect? = null,
+        pagesPerChapter: Int? = null,
     ) {
         comics = comics.map { comic ->
             if (comic.id != id) comic else comic.copy(
                 name = name?.ifBlank { comic.name } ?: comic.name,
                 direction = direction ?: comic.direction,
                 effect = effect ?: comic.effect,
+                pagesPerChapter = pagesPerChapter?.coerceIn(0, 999) ?: comic.pagesPerChapter,
             )
         }
         persist()
     }
 
     fun renameComic(id: String, name: String) = updateComic(id, name = name)
+
+    /** 整篇漫画在“竖屏”和“横屏”之间切换：横屏即整体顺时针旋转 90°。 */
+    fun toggleComicLandscape(comicId: String) {
+        comics = comics.map { comic ->
+            if (comic.id == comicId) comic.copy(landscape = !comic.landscape) else comic
+        }
+        persist()
+    }
 
     fun deleteComic(id: String) {
         comics = comics.filterNot { it.id == id }
@@ -533,6 +547,9 @@ object LibraryRepository {
                         "INK" -> ComicEffect.INK
                         else -> ComicEffect.ORIGINAL
                     },
+                    // 旧版本按分镜记录旋转，升级后只要有一格是 90°/270° 就视为整篇横屏。
+                    landscape = json.optBoolean("landscape", false) || hasOddPanelRotation(json),
+                    pagesPerChapter = json.optInt("pagesPerChapter", 0).coerceIn(0, 999),
                     createdAt = json.optLong("createdAt", System.currentTimeMillis()),
                 )
             }
@@ -597,6 +614,8 @@ object LibraryRepository {
                     put("panelIds", JSONArray(comic.panelIds))
                     put("direction", comic.direction.name)
                     put("effect", comic.effect.name)
+                    put("landscape", comic.landscape)
+                    put("pagesPerChapter", comic.pagesPerChapter)
                     put("createdAt", comic.createdAt)
                 },
             )
@@ -635,4 +654,14 @@ object LibraryRepository {
         this?.let { array ->
             (0 until array.length()).map { array.optString(it) }.filter { it.isNotBlank() }
         } ?: emptyList()
+
+    /** 兼容旧版按分镜保存的 rotations 字段：存在 90°/270° 即视为整篇横屏。 */
+    private fun hasOddPanelRotation(comicJson: JSONObject): Boolean {
+        val rotations = comicJson.optJSONObject("rotations") ?: return false
+        val keys = rotations.keys()
+        while (keys.hasNext()) {
+            if (rotations.optInt(keys.next()) % 180 != 0) return true
+        }
+        return false
+    }
 }
