@@ -34,12 +34,14 @@ import com.first.fileexplorer.data.SettingsRepository
 import com.first.fileexplorer.ui.screens.AlbumDetailScreen
 import com.first.fileexplorer.ui.screens.AlbumsScreen
 import com.first.fileexplorer.ui.screens.ComicDetailScreen
+import com.first.fileexplorer.ui.screens.ComicHomeScreen
 import com.first.fileexplorer.ui.screens.ComicReaderScreen
 import com.first.fileexplorer.ui.screens.ComicsScreen
 import com.first.fileexplorer.ui.screens.FeaturesScreen
 import com.first.fileexplorer.ui.screens.HomeScreen
 import com.first.fileexplorer.ui.screens.ImageViewerScreen
 import com.first.fileexplorer.ui.screens.LibraryScreen
+import com.first.fileexplorer.ui.screens.NovelHomeScreen
 import com.first.fileexplorer.ui.screens.NovelHubScreen
 import com.first.fileexplorer.ui.screens.NovelReaderScreen
 import com.first.fileexplorer.ui.screens.SettingsScreen
@@ -55,8 +57,10 @@ sealed interface Screen {
     data object NovelHub : Screen
     data object Settings : Screen
     data class TextEditor(val itemId: String? = null) : Screen
+    data class NovelHome(val itemId: String) : Screen
     data class NovelReader(val itemId: String) : Screen
     data class AlbumDetail(val albumId: String) : Screen
+    data class ComicHome(val comicId: String) : Screen
     data class ComicDetail(val comicId: String) : Screen
     data class ComicReader(val comicId: String) : Screen
     data class ImageViewer(val ids: List<String>, val startIndex: Int = 0) : Screen
@@ -73,8 +77,10 @@ private object ScreenSaver {
         Screen.NovelHub -> "novelhub"
         Screen.Settings -> "settings"
         is Screen.TextEditor -> "texteditor:${screen.itemId.orEmpty()}"
+        is Screen.NovelHome -> "novelhome:${screen.itemId}"
         is Screen.NovelReader -> "novelreader:${screen.itemId}"
         is Screen.AlbumDetail -> "albumdetail:${screen.albumId}"
+        is Screen.ComicHome -> "comichome:${screen.comicId}"
         is Screen.ComicDetail -> "comicdetail:${screen.comicId}"
         is Screen.ComicReader -> "comicreader:${screen.comicId}"
         is Screen.ImageViewer -> "imageviewer:${screen.startIndex}:${screen.ids.joinToString(",")}"
@@ -93,8 +99,10 @@ private object ScreenSaver {
             "novelhub" -> Screen.NovelHub
             "settings" -> Screen.Settings
             "texteditor" -> Screen.TextEditor(payload.ifBlank { null })
+            "novelhome" -> Screen.NovelHome(payload)
             "novelreader" -> Screen.NovelReader(payload)
             "albumdetail" -> Screen.AlbumDetail(payload)
+            "comichome" -> Screen.ComicHome(payload)
             "comicdetail" -> Screen.ComicDetail(payload)
             "comicreader" -> Screen.ComicReader(payload)
             "imageviewer" -> {
@@ -332,8 +340,10 @@ fun AppRoot() {
         Screen.NovelHub -> NovelHubScreen(actions)
         Screen.Settings -> SettingsScreen(actions)
         is Screen.TextEditor -> TextEditorScreen(actions, current.itemId)
+        is Screen.NovelHome -> NovelHomeScreen(actions, current.itemId)
         is Screen.NovelReader -> NovelReaderScreen(actions, current.itemId)
         is Screen.AlbumDetail -> AlbumDetailScreen(actions, current.albumId)
+        is Screen.ComicHome -> ComicHomeScreen(actions, current.comicId)
         is Screen.ComicDetail -> ComicDetailScreen(actions, current.comicId)
         is Screen.ComicReader -> ComicReaderScreen(actions, current.comicId)
         is Screen.ImageViewer -> ImageViewerScreen(actions, current.ids, current.startIndex)

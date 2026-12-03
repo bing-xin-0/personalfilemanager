@@ -56,6 +56,7 @@ fun TextEditorScreen(actions: AppActions, itemId: String?) {
         mutableStateOf(TextFieldValue(existing?.text ?: ""))
     }
     var imageIds by remember(itemId) { mutableStateOf(existing?.imageIds ?: emptyList()) }
+    var intro by remember(itemId) { mutableStateOf(existing?.intro ?: "") }
     var showLibraryPicker by remember { mutableStateOf(false) }
 
     fun insertImages(ids: List<String>) {
@@ -81,10 +82,10 @@ fun TextEditorScreen(actions: AppActions, itemId: String?) {
 
     fun save(openReader: Boolean) {
         val id = if (existing != null) {
-            LibraryRepository.updateText(existing.id, title, contentField.text)
+            LibraryRepository.updateText(existing.id, title, contentField.text, intro)
             existing.id
         } else {
-            LibraryRepository.createText(title, contentField.text).id
+            LibraryRepository.createText(title, contentField.text, intro).id
         }
         LibraryRepository.updateTextImages(id, imageIds)
         actions.toast("已保存")
@@ -122,6 +123,17 @@ fun TextEditorScreen(actions: AppActions, itemId: String?) {
                 label = { Text("标题") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = intro,
+                onValueChange = { intro = it },
+                label = { Text("简介") },
+                placeholder = { Text("会显示在作品首页，可以留空") },
+                minLines = 2,
+                maxLines = 4,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
             )
             Text(
                 "正文：空行分段；写“第一章 ……”自动分章；把光标放到想放插图的位置再插入图片。",

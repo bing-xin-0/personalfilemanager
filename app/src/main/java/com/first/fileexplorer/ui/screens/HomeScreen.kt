@@ -287,7 +287,7 @@ private fun TextPreviewCard(text: ResourceItem, actions: AppActions) {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 4.dp),
-        onClick = { actions.navigate(Screen.NovelReader(text.id)) },
+        onClick = { actions.navigate(Screen.NovelHome(text.id)) },
     ) {
         Column(Modifier.padding(16.dp)) {
             Text(text.name, style = MaterialTheme.typography.titleMedium)

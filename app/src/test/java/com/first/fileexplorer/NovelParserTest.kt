@@ -79,4 +79,16 @@ class NovelParserTest {
             (chapters[0].blocks.single() as NovelBlock.Text).value,
         )
     }
+
+    @Test
+    fun excerptStripsMarkersAndCollapsesWhitespace() {
+        val text = "第一章 初见\n\n今天  天气很好。\n[[img:image-1]]\n我们出门了。"
+        assertEquals("第一章 初见 今天 天气很好。 我们出门了。", NovelParser.excerpt(text))
+    }
+
+    @Test
+    fun excerptTruncatesLongText() {
+        val excerpt = NovelParser.excerpt("一".repeat(200), maxChars = 10)
+        assertEquals("一".repeat(10) + "…", excerpt)
+    }
 }

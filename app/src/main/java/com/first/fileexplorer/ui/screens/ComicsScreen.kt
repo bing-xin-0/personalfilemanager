@@ -2,6 +2,7 @@
 
 package com.first.fileexplorer.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -158,7 +159,7 @@ fun ComicsScreen(actions: AppActions) {
                         ComicCard(
                             comic = comic,
                             cover = LibraryRepository.item(comic.panelIds.firstOrNull().orEmpty()),
-                            onClick = { actions.navigate(Screen.ComicReader(comic.id)) },
+                            onClick = { actions.navigate(Screen.ComicHome(comic.id)) },
                             onDelete = { deleting = comic },
                         )
                     }
@@ -259,9 +260,17 @@ fun ComicDetailScreen(actions: AppActions, comicId: String) {
         return
     }
     var name by remember(comicId) { mutableStateOf(comic.name) }
+    var intro by remember(comicId) { mutableStateOf(comic.intro) }
     var picking by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var editingPages by remember { mutableStateOf(false) }
+
+    fun saveMeta() {
+        LibraryRepository.updateComic(comic.id, name = name, intro = intro)
+    }
+
+    // 系统返回同样保存名称与简介，避免编辑后按返回丢失。
+    BackHandler { saveMeta(); actions.back() }
     val panels = LibraryRepository.itemsByIds(comic.panelIds)
 
     Scaffold(
@@ -269,13 +278,13 @@ fun ComicDetailScreen(actions: AppActions, comicId: String) {
             TopAppBar(
                 title = { Text("编辑漫画") },
                 navigationIcon = {
-                    IconButton(onClick = { LibraryRepository.updateComic(comic.id, name = name); actions.back() }) {
+                    IconButton(onClick = { saveMeta(); actions.back() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
                 actions = {
                     IconButton(onClick = {
-                        LibraryRepository.updateComic(comic.id, name = name)
+                        saveMeta()
                         actions.navigate(Screen.ComicReader(comic.id))
                     }) {
                         Icon(Icons.Default.PlayArrow, contentDescription = "阅读")
@@ -296,6 +305,17 @@ fun ComicDetailScreen(actions: AppActions, comicId: String) {
                 label = { Text("漫画名称") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = intro,
+                onValueChange = { intro = it },
+                label = { Text("简介") },
+                placeholder = { Text("会显示在作品首页，可以留空") },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
             )
             Text("阅读方向", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 16.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

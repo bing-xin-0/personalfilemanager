@@ -46,6 +46,8 @@ data class ResourceItem(
     val isReference: Boolean = false,
     /** 文本作品可选的插图资源 ID。 */
     val imageIds: List<String> = emptyList(),
+    /** 作品简介，作品首页展示。 */
+    val intro: String = "",
 )
 
 data class ImageSet(
@@ -65,6 +67,8 @@ data class Comic(
     val landscape: Boolean = false,
     /** 每章页数，0 表示不分章。 */
     val pagesPerChapter: Int = 0,
+    /** 作品简介，作品首页展示。 */
+    val intro: String = "",
     val createdAt: Long = System.currentTimeMillis(),
 )
 
@@ -265,7 +269,7 @@ object LibraryRepository {
         }.getOrDefault(String(bytes, Charsets.UTF_8))
     }
 
-    fun createText(title: String, content: String): ResourceItem {
+    fun createText(title: String, content: String, intro: String = ""): ResourceItem {
         val file = File(mediaDir, "${UUID.randomUUID()}.txt")
         val written = runCatching { file.writeText(content, Charsets.UTF_8) }.isSuccess
         val item = ResourceItem(
@@ -275,6 +279,7 @@ object LibraryRepository {
             mime = "text/plain",
             text = content,
             size = content.toByteArray(Charsets.UTF_8).size.toLong(),
+            intro = intro.trim(),
         )
         items = listOf(item) + items
         persist()
@@ -282,7 +287,7 @@ object LibraryRepository {
         return item
     }
 
-    fun updateText(id: String, title: String, content: String) {
+    fun updateText(id: String, title: String, content: String, intro: String? = null) {
         var writeFailed = false
         items = items.map { item ->
             if (item.id == id && item.type == ResourceType.TEXT) {
@@ -299,6 +304,7 @@ object LibraryRepository {
                     text = content,
                     path = path,
                     size = content.toByteArray(Charsets.UTF_8).size.toLong(),
+                    intro = intro?.trim() ?: item.intro,
                 )
             } else item
         }
@@ -383,6 +389,7 @@ object LibraryRepository {
         direction: ReadingDirection? = null,
         effect: ComicEffect? = null,
         pagesPerChapter: Int? = null,
+        intro: String? = null,
     ) {
         comics = comics.map { comic ->
             if (comic.id != id) comic else comic.copy(
@@ -390,6 +397,7 @@ object LibraryRepository {
                 direction = direction ?: comic.direction,
                 effect = effect ?: comic.effect,
                 pagesPerChapter = pagesPerChapter?.coerceIn(0, 999) ?: comic.pagesPerChapter,
+                intro = intro?.trim() ?: comic.intro,
             )
         }
         persist()
@@ -525,6 +533,7 @@ object LibraryRepository {
                     favorite = json.optBoolean("favorite", false),
                     isReference = json.optBoolean("isReference", false),
                     imageIds = json.optJSONArray("imageIds").asStringList(),
+                    intro = json.optString("intro", ""),
                 )
             }
             albums = root.optJSONArray("albums").orEmpty().map { json ->
@@ -550,6 +559,7 @@ object LibraryRepository {
                     // 旧版本按分镜记录旋转，升级后只要有一格是 90°/270° 就视为整篇横屏。
                     landscape = json.optBoolean("landscape", false) || hasOddPanelRotation(json),
                     pagesPerChapter = json.optInt("pagesPerChapter", 0).coerceIn(0, 999),
+                    intro = json.optString("intro", ""),
                     createdAt = json.optLong("createdAt", System.currentTimeMillis()),
                 )
             }
@@ -587,6 +597,7 @@ object LibraryRepository {
                     put("favorite", item.favorite)
                     put("isReference", item.isReference)
                     put("imageIds", JSONArray(item.imageIds))
+                    if (item.intro.isNotBlank()) put("intro", item.intro)
                 },
             )
         }
@@ -616,6 +627,7 @@ object LibraryRepository {
                     put("effect", comic.effect.name)
                     put("landscape", comic.landscape)
                     put("pagesPerChapter", comic.pagesPerChapter)
+                    if (comic.intro.isNotBlank()) put("intro", comic.intro)
                     put("createdAt", comic.createdAt)
                 },
             )

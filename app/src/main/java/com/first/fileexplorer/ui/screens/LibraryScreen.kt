@@ -182,7 +182,7 @@ fun LibraryScreen(actions: AppActions) {
                             )
                             ResourceType.TEXT -> TextResourceCard(
                                 item = item,
-                                onClick = { actions.navigate(Screen.NovelReader(item.id)) },
+                                onClick = { actions.navigate(Screen.NovelHome(item.id)) },
                                 onMenu = { menuFor = item },
                             )
                         }

@@ -143,7 +143,7 @@ fun NovelHubScreen(actions: AppActions) {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp),
-                            onClick = { actions.navigate(Screen.NovelReader(text.id)) },
+                            onClick = { actions.navigate(Screen.NovelHome(text.id)) },
                         ) {
                             Row(
                                 Modifier.padding(14.dp),

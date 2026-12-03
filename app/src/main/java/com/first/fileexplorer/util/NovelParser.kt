@@ -69,4 +69,15 @@ object NovelParser {
         markerPattern.replace(text, "").count { !it.isWhitespace() }
 
     fun hasInlineImages(text: String): Boolean = markerPattern.containsMatchIn(text)
+
+    /** 没有手写简介时，用正文开头自动生成一段摘要。 */
+    fun excerpt(text: String, maxChars: Int = 120): String {
+        val plain = markerPattern.replace(text, " ")
+            .replace('\r', ' ')
+            .replace('\n', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (plain.length <= maxChars) return plain
+        return plain.take(maxChars).trimEnd() + "…"
+    }
 }
